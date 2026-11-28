@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spool Shelf Card demo</title>
+<style>
+  body { margin: 0; font-family: Roboto, "Segoe UI", system-ui, sans-serif; background: var(--primary-background-color); color: var(--primary-text-color); }
+  body.light {
+    --primary-background-color: #fafafa; --card-background-color: #fff; --secondary-background-color: #f0f0f0;
+    --primary-text-color: #212121; --secondary-text-color: #727272; --divider-color: rgba(0,0,0,.12);
+    --primary-color: #03a9f4; --error-color: #db4437;
+  }
+  body.dark {
+    --primary-background-color: #111; --card-background-color: #1c1c1c; --secondary-background-color: #2a2a2a;
+    --primary-text-color: #e1e1e1; --secondary-text-color: #9b9b9b; --divider-color: rgba(225,225,225,.12);
+    --primary-color: #03a9f4; --error-color: #ef5350;
+  }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 12px 16px; font-size: 14px; }
+  .bar button, .bar select { font: inherit; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--divider-color); background: var(--card-background-color); color: var(--primary-text-color); cursor: pointer; }
+  #wrap { max-width: 760px; padding: 4px 16px 24px; }
+  #log { padding: 0 16px 16px; font-size: 12px; color: var(--secondary-text-color); }
+</style>
+</head>
+<body class="light">
+<div class="bar">
+  <button data-toggle="theme">Light / dark</button>
+  <button data-toggle="lang">EN / FR</button>
+  <button data-toggle="compact">Compact</button>
+  <select id="sort"><option value="name">Sort: name</option><option value="remaining">Sort: remaining</option><option value="material">Sort: material</option></select>
+  <select id="width"><option value="760">Wide</option><option value="420">Narrow</option><option value="340">Phone</option></select>
+</div>
+<div id="wrap"></div>
+<div id="log"></div>
+<script>
+// Minimal ha-card, with the look Home Assistant gives it.
+customElements.define("ha-card", class extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" }).innerHTML =
+      "<style>:host{display:block;background:var(--card-background-color);border-radius:12px;"
+      + "border:1px solid var(--divider-color);box-sizing:border-box}</style><slot></slot>";
+  }
+});
+</script>
+<script type="module">
+await import("../dist/ha-spool-shelf-card.js");
+
+// The spools of the README screenshot. Remaining weights are made up to show
+// the levels; initial weights are the real ones.
+const A = "Atelier", C = "En commande";
+const SPOOLS = [
+  ["Noir", "Elegoo", "PLA", "000000", 1000, 640, A],
+  ["Blanc", "Elegoo", "PLA", "FFFFFF", 1000, 820, A],
+  ["Blanc mat", "Elegoo", "PLA", "F6F6F6", 1000, 1000, A],
+  ["Gris ardoise mat", "Elegoo", "PLA", "969799", 1000, 455, A],
+  ["Soie or", "Elegoo", "PLA", "FFD10E", 1000, 910, A],
+  ["Rouge franc", "Elegoo", "PLA", "EA140E", 1000, 160, A],
+  ["Bleu foncé", "Elegoo", "PLA", "2240AF", 1000, 730, A],
+  ["Vert", "Elegoo", "PLA", "02E601", 1000, 980, A],
+  ["Bleu clair", "eSun", "PLA", "4D9CE1", 1000, 300, A],
+  ["Translucide", "Elegoo", "PLA", "E9E9E7", 1000, 870, A],
+  ["CR-PETG Blanc", "Creality", "PETG", "FFFFFF", 1000, 1000, A],
+  ["Hyper PETG-CF Gris nuit", "Creality", "PETG-CF", "4F4F4F", 1000, 590, A],
+  ["ASA Gris", "Anycubic", "ASA", "63666A", 1000, 95, A],
+  ["TPU 95A Noir", "Elegoo", "TPU", "080707", 1000, 940, A],
+  ["PLA+ Jaune", "Elegoo", "PLA+", "FEF406", 1000, 1000, C],
+  ["PLA+ Blanc os", "eSun", "PLA+", "DCC7B2", 1000, 1000, C],
+  ["Soie rouge franc", "Elegoo", "PLA", "ED646B", 1000, 1000, C],
+  ["Vert olive", "Anycubic", "PLA", "6B7B3A", 1000, 1000, C],
+  ["Bois Chêne", "Elegoo", "PLA", "B19870", 250, 250, C],
+  ["Bois Noyer", "Elegoo", "PLA", "5C4033", 250, 250, C],
+  ["Bois de rose", "Elegoo", "PLA", "7B3F3A", 250, 250, C],
+  ["Bois Teck", "Elegoo", "PLA", "A0764F", 250, 250, C],
+];
+
+function states() {
+  const s = {};
+  SPOOLS.forEach(([name, vendor, material, hex, weight, left, location], i) => {
+    const id = i + 1;
+    s[`sensor.spoolman_spool_${id}`] = {
+      entity_id: `sensor.spoolman_spool_${id}`, state: String(left),
+      attributes: {
+        id, friendly_name: `${vendor} ${name} ${material}`, unit_of_measurement: "g",
+        device_class: "weight", archived: false, location,
+        remaining_weight: left, used_weight: weight - left, initial_weight: weight,
+        filament_id: 100 + id, filament_name: name, filament_material: material,
+        filament_vendor_id: 1, filament_vendor_name: vendor, filament_color_hex: hex,
+        filament_weight: weight, filament_density: 1.24, filament_diameter: 1.75,
+      },
+    };
+  });
+  return s;
+}
+
+const card = document.createElement("ha-spool-shelf-card");
+const cfg = { type: "custom:ha-spool-shelf-card", sort: "name", compact: false };
+let lang = "en";
+const hass = () => ({ states: states(), language: lang, locale: { language: lang } });
+card.setConfig(Object.freeze({ ...cfg }));
+card.hass = hass();
+document.getElementById("wrap").appendChild(card);
+card.addEventListener("hass-more-info", (e) => {
+  document.getElementById("log").textContent = `more-info: ${e.detail.entityId}`;
+});
+
+const apply = () => { card.setConfig(Object.freeze({ ...cfg })); card.hass = hass(); };
+document.querySelector(".bar").addEventListener("click", (e) => {
+  const t = e.target.dataset.toggle;
+  if (t === "theme") document.body.className = document.body.className === "light" ? "dark" : "light";
+  if (t === "lang") { lang = lang === "en" ? "fr" : "en"; card.hass = hass(); }
+  if (t === "compact") { cfg.compact = !cfg.compact; apply(); }
+});
+document.getElementById("sort").addEventListener("change", (e) => { cfg.sort = e.target.value; apply(); });
+document.getElementById("width").addEventListener("change", (e) => { document.getElementById("wrap").style.maxWidth = e.target.value + "px"; });
+
+// ?lang=fr&theme=dark&compact=1&width=420 for scripted screenshots.
+const q = new URLSearchParams(location.search);
+if (q.get("theme") === "dark") document.body.className = "dark";
+if (q.get("lang")) { lang = q.get("lang"); }
+if (q.get("compact")) cfg.compact = true;
+if (q.get("shot")) { document.querySelector(".bar").style.display = "none"; document.getElementById("wrap").style.padding = "12px"; }
+if (q.get("width")) document.getElementById("wrap").style.maxWidth = q.get("width") + "px";
+apply();
+</script>
+</body>
+</html>
