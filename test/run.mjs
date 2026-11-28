@@ -535,6 +535,116 @@ const settle = () => new Promise((r) => setTimeout(r, 0));
   check('a dryer without location is ignored', html(card({ dryer: { name: 'x' } }, hassOf([spool(1)]))).includes('class="dryer'), false);
 }
 
+// ── Printer (Elegoo CANVAS) ──────────────────────────────────────────────────
+
+const P = 'atelier_elegoo_cc2';
+function canvas(slots, extra = {}) {
+  const out = {};
+  slots.forEach((sl, i) => {
+    const n = i + 1;
+    Object.assign(out,
+      sensor(`sensor.${P}_a${n}_color`, sl ? sl.color : 'unavailable'),
+      sensor(`sensor.${P}_a${n}_name`, sl ? sl.name : 'unavailable'),
+      sensor(`sensor.${P}_a${n}_attributes`, sl ? sl.type : 'unavailable', sl && sl.brand ? { brand: sl.brand } : {}));
+  });
+  Object.assign(out, sensor(`binary_sensor.${P}_canvas_connected`, extra.canvas ?? 'on'), sensor(`sensor.${P}_active_tray_id`, extra.tray ?? '00'));
+  return out;
+}
+
+{
+  const h = hassOf([
+    spool(1, { name: 'Noir', hex: '000000', material: 'PLA', location: 'CANVAS A1' }),
+    spool(2, { name: 'Bleu clair', hex: '4D9CE1', material: 'PLA', location: 'Atelier' }),
+    spool(3, { name: 'PETG Blanc', hex: 'FFFFFF', material: 'PETG', location: 'CANVAS A3' }),
+    spool(4, { name: 'Jaune', hex: 'FEF406', material: 'PLA', location: 'En commande' }),
+    spool(5, { name: 'Bleu PETG', hex: '4D9CE1', material: 'PETG', location: 'Atelier' }),
+    spool(6, { name: 'Anthracite', hex: '303030', material: 'PLA', location: 'Atelier' }),
+  ], canvas([
+    { color: '#000000', type: 'PLA', name: 'Elegoo PLA', brand: 'Elegoo' },
+    { color: '#4A99DE', type: 'PLA', name: 'Elegoo PLA', brand: 'Elegoo' },
+    { color: '#E0201A', type: 'PLA', name: 'Elegoo PLA' },
+    null,
+  ], { tray: '01' }));
+  const cfg = { printer: { prefix: `sensor.${P}_`, name: 'Centauri Carbon 2' } };
+  const c = card(cfg, h);
+  const out = norm(html(c));
+  const box = out.slice(out.indexOf('class="printer'), out.indexOf('class="section'));
+  contains('printer box named', box, 'class="dname">Centauri Carbon 2<');
+  check('four slots', (box.match(/class="pslot( active)?"/g) || []).length, 4);
+  contains('the spool Spoolman puts in A1 is drawn there', box, '>Noir<');
+  check('and not repeated below', count(out, '>Noir<'), 1);
+  contains('A2: filament the printer reports but Spoolman does not place', box, 'Not in Spoolman');
+  contains('with the closest spool suggested', box, 'class="suggest">Bleu clair ?<');
+  contains('A3: a spool whose type and colour differ is flagged', box, 'The printer reports another filament');
+  contains('A4: empty slot', box, '>Empty<');
+  contains('the slot printing is highlighted', box, 'class="pslot active"><div class="plabel">A2 · Printing<');
+  contains('slot spools count in the stock', out, '5 spools');
+
+  act(c, 'slot', '2');
+  const pick = html(c);
+  contains('a slot without spool asks which one', pick, 'Which spool is in A2?');
+  contains('with what the printer reports', pick, 'Printer: Elegoo PLA');
+  const order = [...pick.matchAll(/data-action="assign" data-value="sensor\.spoolman_spool_(\d)"/g)].map((m) => m[1]).join(',');
+  check('closest first: same type and colour, then same type, then same colour', order, '2,6,5');
+  contains('the matching spool is marked', pick, 'data-value="sensor.spoolman_spool_2" data-match="matches"');
+  check('a spool of another type is not marked as matching', pick.includes('data-value="sensor.spoolman_spool_5" data-match'), false);
+  check('spools already in a slot are not offered', pick.includes('data-action="assign" data-value="sensor.spoolman_spool_1"'), false);
+  check('nor spools on order', pick.includes('data-action="assign" data-value="sensor.spoolman_spool_4"'), false);
+  act(c, 'assign', 'sensor.spoolman_spool_2');
+  await settle();
+  check('assigning moves the spool to CANVAS A2', JSON.stringify(h.calls[0] && h.calls[0].data), '{"id":2,"location":"CANVAS A2"}');
+
+  act(c, 'slot', '1');
+  check('a slot with a spool opens its menu', c._menu, 'sensor.spoolman_spool_1');
+  const menu = html(c);
+  contains('the menu offers the other slots', menu, 'data-action="assign-here" data-value="2">A2<');
+  check('but not its own slot', menu.includes('data-action="assign-here" data-value="1"'), false);
+  check('slot locations are not listed twice', menu.includes('data-action="move" data-value="CANVAS A3"'), false);
+}
+
+{
+  const h = hassOf([
+    spool(1, { name: 'Old', location: 'CANVAS A1' }),
+    spool(2, { name: 'New', location: 'Atelier' }),
+  ], canvas([{ color: '#EA140E', type: 'PLA' }, null, null, null]));
+  const c = card({ printer: { prefix: P, storage_location: 'Atelier' } }, h);
+  c._openMenu('sensor.spoolman_spool_2');
+  await c._assign(c._menuSpool(), 1);
+  check('the spool already in the slot goes to storage first', JSON.stringify(h.calls.map((x) => x.data)), '[{"id":1,"location":"Atelier"},{"id":2,"location":"CANVAS A1"}]');
+  const h2 = hassOf([spool(1, { location: 'CANVAS A1' }), spool(2, { location: 'Atelier' })], canvas([null, null, null, null]));
+  const c2 = card({ printer: { prefix: P } }, h2);
+  c2._openMenu('sensor.spoolman_spool_2');
+  await c2._assign(c2._menuSpool(), 1);
+  check('without storage_location only the new spool moves', JSON.stringify(h2.calls.map((x) => x.data)), '[{"id":2,"location":"CANVAS A1"}]');
+}
+
+{
+  const off = {};
+  [1, 2, 3, 4].forEach((n) => Object.assign(off, sensor(`sensor.${P}_a${n}_color`, 'unavailable'), sensor(`sensor.${P}_a${n}_attributes`, 'unavailable')));
+  Object.assign(off, sensor(`binary_sensor.${P}_canvas_connected`, 'unavailable'), sensor(`sensor.${P}_active_tray_id`, 'unavailable'));
+  const out = norm(html(card({ printer: { prefix: P } }, hassOf([spool(1, { name: 'Kept', location: 'CANVAS A2' })], off))));
+  contains('an offline printer says so', out, 'Printer offline');
+  contains('and is drawn faded', out, 'class="printer off"');
+  contains('Spoolman still shows what is in its slots', out, '>Kept<');
+  check('no slot is marked printing', out.includes('pslot active'), false);
+  const canvasOff = norm(html(card({ printer: { prefix: P } }, hassOf([], canvas([null, null, null, null], { canvas: 'off', tray: 'unavailable' })))));
+  contains('a disconnected CANVAS says so', canvasOff, 'CANVAS not connected');
+  check('custom location prefix', html(card({ printer: { prefix: P, location_prefix: 'Imprimante' } }, hassOf([spool(1, { name: 'Z', location: 'Imprimante A4' })], canvas([null, null, null, null])))).includes('class="pslot'), true);
+  check('a printer without prefix is ignored', html(card({ printer: { name: 'x' } }, hassOf([spool(1)]))).includes('class="printer'), false);
+}
+
+{
+  const h = hassOf([spool(1, { name: 'Bleu', hex: '2240AF', material: 'PLA', location: 'Atelier' })],
+    canvas([{ color: '#EA140E', type: 'PLA' }, { color: '#FFFFFF', type: 'PLA+' }, null, null]));
+  const out = html(card({ printer: { prefix: P } }, h));
+  const a1 = out.slice(out.indexOf('<div class="plabel">A1'), out.indexOf('<div class="plabel">A2'));
+  check('no suggestion when no spool matches', a1.includes('class="suggest"'), false);
+  const h2 = hassOf([spool(1, { name: 'Blanc', hex: 'FFFFFF', material: 'PLA', location: 'Atelier' })],
+    canvas([{ color: '#EA140E', type: 'PLA' }, { color: '#FFFFFF', type: 'PLA+' }, null, null]));
+  const out2 = html(card({ printer: { prefix: P } }, h2));
+  contains('PLA+ reported matches a PLA spool', out2, 'class="suggest">Blanc ?<');
+}
+
 // ── Layout ───────────────────────────────────────────────────────────────────
 
 {
@@ -579,8 +689,11 @@ function editor(cfg, hass) {
   check('editor shows the default threshold', data.low_threshold, 200);
   check('editor shows the default dimmed location', data.dimmed_locations.join(','), 'En commande');
   const names = e._form.schema.map((s) => s.name).join(',');
-  check('editor covers every option', names, 'title,low_threshold,sort,group_by,show_filters,spool_view,compact,show_archived,spoolman_url,tap_action,dryer,location_order,dimmed_locations,entities');
+  check('editor covers every option', names, 'title,low_threshold,sort,group_by,show_filters,spool_view,compact,show_archived,spoolman_url,tap_action,printer,dryer,location_order,dimmed_locations,entities');
   const locs = e._form.schema.find((s) => s.name === 'location_order').selector.select.options.map((o) => o.value).join(',');
+  const ep = editor({}, { ...h, states: { ...h.states, ...canvas([null, null, null, null]) } }).e;
+  const prefixes = ep._form.schema.find((s) => s.name === 'printer').schema[0].selector.select.options.map((o) => o.value).join(',');
+  check('editor detects the Elegoo prefix', prefixes, P);
   check('editor offers the known locations', locs, 'Atelier,En commande');
 
   check('untouched defaults send nothing', fire({ ...data }), null);
@@ -597,6 +710,10 @@ function editor(cfg, hass) {
   check('show_filters written', grouped && grouped.show_filters, true);
   const view = fire({ ...data, spool_view: 'three_quarter' });
   check('spool_view written', view && view.spool_view, 'three_quarter');
+  const pr = fire({ ...data, printer: { prefix: ' atelier_elegoo_cc2 ', location_prefix: 'CANVAS', name: '' } });
+  check('printer written, defaults left out', pr && JSON.stringify(pr.printer), '{"prefix":"atelier_elegoo_cc2"}');
+  const nopr = fire({ ...data, printer: { name: 'CC2' } });
+  check('a printer without prefix is dropped', nopr && 'printer' in nopr, false);
   const dried = fire({ ...data, tap_action: 'spoolman', dryer: { location: ' Séchoir ', name: '', capacity: '2', temperature_entity: 'sensor.t' } });
   check('tap_action written', dried && dried.tap_action, 'spoolman');
   check('dryer written without empty fields', dried && JSON.stringify(dried.dryer), '{"location":"Séchoir","temperature_entity":"sensor.t","capacity":2}');
@@ -605,7 +722,7 @@ function editor(cfg, hass) {
   check('defaults left out', cfg && ('dimmed_locations' in cfg || 'show_archived' in cfg), false);
   const cleared = fire({ ...data, title: 'Stock', low_threshold: 150, sort: 'remaining', compact: true, spoolman_url: 'http://x:7912', dimmed_locations: [] });
   check('an emptied dimmed list is kept as []', cleared && Array.isArray(cleared.dimmed_locations) && cleared.dimmed_locations.length, 0);
-  const back = fire({ ...data, spool_view: 'front', tap_action: 'menu', dryer: {}, group_by: 'location', show_filters: false, low_threshold: 200, sort: 'name', compact: false, title: '', spoolman_url: '', dimmed_locations: ['En commande'] });
+  const back = fire({ ...data, printer: {}, spool_view: 'front', tap_action: 'menu', dryer: {}, group_by: 'location', show_filters: false, low_threshold: 200, sort: 'name', compact: false, title: '', spoolman_url: '', dimmed_locations: ['En commande'] });
   check('back to defaults removes the keys', back && Object.keys(back).join(','), 'type');
 }
 

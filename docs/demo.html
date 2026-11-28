@@ -30,6 +30,7 @@
   <button data-toggle="filters">Filters</button>
   <button data-toggle="dryer">Dryer</button>
   <button data-toggle="view">Front / 3/4</button>
+  <button data-toggle="printer">Printer</button>
   <select id="sort"><option value="name">Sort: name</option><option value="remaining">Sort: remaining</option><option value="material">Sort: material</option><option value="color">Sort: colour</option></select>
   <select id="group"><option value="location">Group: location</option><option value="material">Group: material</option><option value="color">Group: colour</option><option value="vendor">Group: vendor</option></select>
   <select id="width"><option value="760">Wide</option><option value="420">Narrow</option><option value="340">Phone</option></select>
@@ -54,8 +55,8 @@ await import("../dist/ha-spool-shelf-card.js");
 // the levels; initial weights are the real ones. Two of them are in the dryer.
 const A = "Atelier", C = "En commande";
 const SPOOLS = [
-  ["Noir", "Elegoo", "PLA", "000000", 1000, 640, A],
-  ["Blanc", "Elegoo", "PLA", "FFFFFF", 1000, 820, A],
+  ["Noir", "Elegoo", "PLA", "000000", 1000, 640, "CANVAS A1"],
+  ["Blanc", "Elegoo", "PLA", "FFFFFF", 1000, 820, "CANVAS A2"],
   ["Blanc mat", "Elegoo", "PLA", "F6F6F6", 1000, 1000, A],
   ["Gris ardoise mat", "Elegoo", "PLA", "969799", 1000, 455, A],
   ["Soie or", "Elegoo", "PLA", "FFD10E", 1000, 910, "Séchoir"],
@@ -83,9 +84,31 @@ const DATA = SPOOLS.map(([name, vendor, material, hex, weight, left, location]) 
 DATA[4].extra.dried_at = new Date(Date.now() - 3 * 3600e3).toISOString();
 DATA[11].extra.dried_at = new Date(Date.now() - 50 * 60e3).toISOString();
 
+// What the Elegoo integration reports for the four CANVAS slots.
+const PRINTER = "atelier_elegoo_centauri_carbon_2";
+const SLOTS = [
+  { color: "#000000", type: "PLA", name: "Elegoo PLA", brand: "Elegoo" },
+  { color: "#FFFFFF", type: "PLA", name: "Elegoo PLA", brand: "Elegoo" },
+  { color: "#4A99DE", type: "PLA", name: "eSun PLA", brand: "eSun" },
+  null,
+];
+function printerStates() {
+  const s = {};
+  const put = (id, state, attributes = {}) => { s[id] = { entity_id: id, state: String(state), attributes }; };
+  SLOTS.forEach((sl, i) => {
+    put(`sensor.${PRINTER}_a${i + 1}_color`, sl ? sl.color : "unknown");
+    put(`sensor.${PRINTER}_a${i + 1}_name`, sl ? sl.name : "unknown");
+    put(`sensor.${PRINTER}_a${i + 1}_attributes`, sl ? sl.type : "unknown", sl ? { brand: sl.brand } : {});
+  });
+  put(`binary_sensor.${PRINTER}_canvas_connected`, "on");
+  put(`sensor.${PRINTER}_active_tray_id`, "00");
+  return s;
+}
+
 function states() {
   const s = {
     "sensor.dryer_temperature": { entity_id: "sensor.dryer_temperature", state: "50.2", attributes: { unit_of_measurement: "°C", device_class: "temperature" } },
+    ...printerStates(),
     "sensor.dryer_humidity": { entity_id: "sensor.dryer_humidity", state: "14", attributes: { unit_of_measurement: "%", device_class: "humidity" } },
   };
   DATA.forEach(({ name, vendor, material, hex, weight, left, location, archived, extra }, i) => {
@@ -108,7 +131,8 @@ function states() {
 
 const card = document.createElement("ha-spool-shelf-card");
 const DRYER = { location: "Séchoir", name: "Sunlu S2", temperature_entity: "sensor.dryer_temperature", humidity_entity: "sensor.dryer_humidity", capacity: 2, since_field: "dried_at" };
-const cfg = { type: "custom:ha-spool-shelf-card", sort: "name", compact: false, show_filters: true, dryer: DRYER };
+const PRINTER_CFG = { prefix: PRINTER, name: "Centauri Carbon 2", storage_location: "Atelier" };
+const cfg = { type: "custom:ha-spool-shelf-card", sort: "name", compact: false, show_filters: true, dryer: DRYER, printer: PRINTER_CFG };
 let lang = "en";
 const hass = () => ({
   states: states(), language: lang, locale: { language: lang },
@@ -137,6 +161,7 @@ document.querySelector(".bar").addEventListener("click", (e) => {
   if (t === "compact") { cfg.compact = !cfg.compact; apply(); }
   if (t === "filters") { cfg.show_filters = !cfg.show_filters; apply(); }
   if (t === "view") { cfg.spool_view = cfg.spool_view === "three_quarter" ? "front" : "three_quarter"; apply(); }
+  if (t === "printer") { if (cfg.printer) delete cfg.printer; else cfg.printer = PRINTER_CFG; apply(); }
   if (t === "dryer") { if (cfg.dryer) delete cfg.dryer; else cfg.dryer = DRYER; apply(); }
 });
 document.getElementById("sort").addEventListener("change", (e) => { cfg.sort = e.target.value; apply(); });
@@ -154,6 +179,7 @@ if (q.get("group")) cfg.group_by = q.get("group");
 if (q.get("width")) document.getElementById("wrap").style.maxWidth = q.get("width") + "px";
 apply();
 if (q.get("menu")) setTimeout(() => card._openMenu("sensor.spoolman_spool_" + q.get("menu")), 100);
+if (q.get("slot")) setTimeout(() => card._tapSlot(parseInt(q.get("slot"), 10)), 100);
 </script>
 </body>
 </html>

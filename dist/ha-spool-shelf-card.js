@@ -75,6 +75,7 @@ const SS_T = {
     free: "Free",
     put_in_dryer: "Put a spool in the dryer",
     nothing_to_dry: "No spool to put in the dryer.",
+    no_spool: "No spool available.",
     since: (d) => `for ${d}`,
     no_id: "This spool has no Spoolman ID: it can only be opened.",
     failed: "Spoolman refused the change",
@@ -89,6 +90,20 @@ const SS_T = {
     e_dryer_hum: "Humidity sensor",
     e_dryer_cap: "Spools it holds",
     e_dryer_since: "Spoolman extra field holding the drying start (optional)",
+    printer_offline: "Printer offline",
+    canvas_off: "CANVAS not connected",
+    slot_empty: "Empty",
+    printing: "Printing",
+    not_in_spoolman: "Not in Spoolman",
+    mismatch: "The printer reports another filament",
+    which_spool: (slot) => `Which spool is in ${slot}?`,
+    match: "matches",
+    reported: (txt) => `Printer: ${txt}`,
+    e_printer: "Printer (Elegoo CANVAS)",
+    e_printer_prefix: "Elegoo entity prefix",
+    e_printer_name: "Name shown",
+    e_printer_loc: "Location prefix in Spoolman (CANVAS gives CANVAS A1 to A4)",
+    e_printer_storage: "Where a spool goes back when another one takes its slot (optional)",
     all: "All",
     no_material: "No material",
     no_vendor: "No vendor",
@@ -141,6 +156,7 @@ const SS_T = {
     free: "Libre",
     put_in_dryer: "Mettre une bobine au séchoir",
     nothing_to_dry: "Aucune bobine à mettre au séchoir.",
+    no_spool: "Aucune bobine disponible.",
     since: (d) => `depuis ${d}`,
     no_id: "Cette bobine n'a pas d'identifiant Spoolman : elle peut seulement être ouverte.",
     failed: "Spoolman a refusé la modification",
@@ -155,6 +171,20 @@ const SS_T = {
     e_dryer_hum: "Capteur d'humidité",
     e_dryer_cap: "Nombre de bobines qu'il contient",
     e_dryer_since: "Champ extra Spoolman du début de séchage (facultatif)",
+    printer_offline: "Imprimante hors ligne",
+    canvas_off: "CANVAS non connecté",
+    slot_empty: "Vide",
+    printing: "En cours",
+    not_in_spoolman: "Absente de Spoolman",
+    mismatch: "L'imprimante annonce un autre filament",
+    which_spool: (slot) => `Quelle bobine est en ${slot} ?`,
+    match: "correspond",
+    reported: (txt) => `Imprimante : ${txt}`,
+    e_printer: "Imprimante (CANVAS Elegoo)",
+    e_printer_prefix: "Préfixe des entités Elegoo",
+    e_printer_name: "Nom affiché",
+    e_printer_loc: "Préfixe d'emplacement dans Spoolman (CANVAS donne CANVAS A1 à A4)",
+    e_printer_storage: "Où retourne une bobine quand une autre prend sa place (facultatif)",
     all: "Toutes",
     no_material: "Matière inconnue",
     no_vendor: "Fabricant inconnu",
@@ -378,6 +408,34 @@ function ssReading(hass, entityId, digits) {
   return { value: n, text: unit === "%" ? `${txt} %` : `${txt} ${unit}`.trim() };
 }
 
+/**
+ * One CANVAS slot as the Elegoo integration reports it: colour, filament type
+ * (the state of _a<n>_attributes), preset name and brand.
+ */
+function ssReadSlot(hass, prefix, n) {
+  const st = (suffix) => hass.states[`sensor.${prefix}_${suffix}`];
+  const ok = (e) => e && ssOk(e.state);
+  const col = st(`a${n}_color`), att = st(`a${n}_attributes`), nm = st(`a${n}_name`);
+  const color = ok(col) ? ssColor(col.state) : null;
+  const type = ok(att) ? String(att.state).trim() : null;
+  const name = ok(nm) ? String(nm.state).trim() : null;
+  const brand = att && att.attributes && ssOk(att.attributes.brand) ? String(att.attributes.brand).trim() : null;
+  return { n, label: `A${n}`, color, type, name, brand, loaded: !!(color || type) };
+}
+
+/** How far a spool is from what a slot reports: lower is closer. */
+function ssMatch(slot, sp) {
+  const a = ssFold(slot.type), b = ssFold(sp.material);
+  const typeGap = !a || !b ? 1 : a === b ? 0 : (a.startsWith(b) || b.startsWith(a)) ? 0.5 : 3;
+  let colorGap = 1;
+  if (slot.color && sp.colors.length) {
+    const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+    const p = rgb(slot.color.hex), q = rgb(sp.colors[0].hex);
+    colorGap = Math.sqrt(p.reduce((n, v, i) => n + (v - q[i]) ** 2, 0)) / 441.7;
+  }
+  return { score: typeGap + colorGap * 2, good: typeGap <= 0.5 && colorGap < 0.2 };
+}
+
 // ── Drawing ──────────────────────────────────────────────────────────────────
 
 const SS_CORE = 13;   // filament starts at the hub barrel
@@ -548,6 +606,22 @@ ha-card { padding: 14px 14px 12px; }
 .slot svg { width: 64px; height: 64px; }
 .compact .slot svg { width: 44px; height: 44px; }
 .slot circle { fill: none; stroke: var(--secondary-text-color); stroke-width: 2; stroke-dasharray: 5 5; }
+.printer { margin: 4px 0 10px; }
+.pbox { position: relative; border: 2px solid var(--primary-text-color); border-radius: 14px; padding: 30px 6px 6px; background: var(--secondary-background-color); }
+.plid { position: absolute; left: 0; right: 0; top: 0; height: 22px; border-radius: 11px 11px 0 0; background: var(--primary-text-color); display: flex; align-items: center; justify-content: space-between; padding: 0 10px; gap: 8px; }
+.printer.off .pbox { opacity: .7; border-style: dashed; }
+.pslots { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+.pslot { display: flex; flex-direction: column; align-items: center; min-width: 0; border-radius: 10px; padding-top: 2px; }
+.pslot.active { box-shadow: inset 0 0 0 2px var(--primary-color); background: var(--card-background-color); }
+.plabel { font-size: .72rem; font-weight: 700; color: var(--secondary-text-color); display: flex; gap: 4px; align-items: center; }
+.pslot.active .plabel { color: var(--primary-color); }
+.pslot .spool, .pslot .slot { width: 100%; box-sizing: border-box; }
+.ghost .reel { opacity: .55; }
+.warn { font-size: .68rem; color: var(--warning-color, #ffa600); text-align: center; }
+.suggest { font-size: .7rem; color: var(--primary-color); text-align: center; }
+.btn.good { border-color: var(--success-color, #43a047); }
+.btn.good::after { content: attr(data-match); margin-left: auto; font-size: .72rem; color: var(--success-color, #43a047); }
+.btn.slotbtn { font-weight: 600; }
 .since { font-size: .7rem; color: var(--secondary-text-color); }
 dialog { border: none; border-radius: 16px; padding: 0; max-width: min(420px, 92vw); width: 100%; background: var(--card-background-color, #fff); color: var(--primary-text-color); box-shadow: 0 8px 32px rgba(0,0,0,.35); }
 dialog::backdrop { background: rgba(0,0,0,.45); }
@@ -749,10 +823,13 @@ class SpoolShelfCard extends HTMLElement {
     const shown = this._filter ? all.filter((s) => ssFold(s.material) === this._filter) : all;
     const dryer = c.dryer;
     const inDryer = dryer ? shown.filter((s) => ssFold(s.location) === ssFold(dryer.location)) : [];
-    const sections = this._model(dryer ? shown.filter((s) => !inDryer.includes(s)) : shown);
+    const slotLocs = new Set(this._slotLocations().map(ssFold));
+    const inPrinter = all.filter((s) => slotLocs.has(ssFold(s.location)));
+    const boxed = new Set([...inDryer, ...inPrinter]);
+    const sections = this._model(shown.filter((s) => !boxed.has(s)));
     this._spools = new Map();
     let count = 0, total = 0, low = 0;
-    for (const s of inDryer) {
+    for (const s of [...inDryer, ...inPrinter.filter((x) => shown.includes(x))]) {
       this._spools.set(s.entity, s);
       count++;
       total += s.remaining || 0;
@@ -783,8 +860,8 @@ class SpoolShelfCard extends HTMLElement {
           .map(([k, m]) => `<button class="chip${this._filter === k ? " on" : ""}" data-action="filter" data-value="${ssEsc(k)}">${ssEsc(m.label)} <span>${m.n}</span></button>`).join("")
         + `</div>`
       : "";
-    const body = (sections.length || dryer)
-      ? this._dryerHtml(inDryer, fmt, t) + sections.map((sec) => {
+    const body = (sections.length || dryer || c.printer)
+      ? this._printerHtml(inPrinter, fmt, t) + this._dryerHtml(inDryer, fmt, t) + sections.map((sec) => {
         const w = sec.spools.reduce((n, s) => n + (s.remaining || 0), 0);
         return `<div class="section${sec.dim ? " dim" : ""}">`
           + `<div class="shead"><span class="loc">${ssEsc(sec.label)}</span>`
@@ -823,6 +900,9 @@ class SpoolShelfCard extends HTMLElement {
     else if (action === "close") this._closeMenu();
     else if (action === "move") this._move(this._menuSpool(), value);
     else if (action === "dry") this._move(this._spools.get(value), this._cfg.dryer && this._cfg.dryer.location);
+    else if (action === "slot") this._tapSlot(parseInt(value, 10));
+    else if (action === "assign-here") this._assign(this._menuSpool(), parseInt(value, 10));
+    else if (action === "assign") this._assign(this._spools.get(value), this._slotOfMenu());
     else if (action === "move-input") this._move(this._menuSpool(), this._inputValue(".newloc"));
     else if (action === "save-weight") this._saveWeight(this._menuSpool(), this._inputValue(".weight"));
     else if (action === "archive") this._archive(this._menuSpool(), el);
@@ -956,6 +1036,107 @@ class SpoolShelfCard extends HTMLElement {
     return this._patch(sp, { archived: true });
   }
 
+  // ── Printer ──
+
+  /** Spoolman locations of the CANVAS slots: "CANVAS A1" to "CANVAS A4". */
+  _slotLocations() {
+    const p = this._cfg.printer;
+    return p ? [1, 2, 3, 4].map((n) => `${p.location_prefix} A${n}`) : [];
+  }
+
+  _slotOfMenu() {
+    const m = /^@slot:(\d)$/.exec(this._menu || "");
+    return m ? parseInt(m[1], 10) : 0;
+  }
+
+  _printerState() {
+    const p = this._cfg.printer, hass = this._hass;
+    const slots = [1, 2, 3, 4].map((n) => ssReadSlot(hass, p.prefix, n));
+    const conn = hass.states[`binary_sensor.${p.prefix}_canvas_connected`];
+    const tray = hass.states[`sensor.${p.prefix}_active_tray_id`];
+    const online = slots.some((s) => s.loaded) || (conn && ssOk(conn.state)) || (tray && ssOk(tray.state));
+    const active = tray && ssOk(tray.state) && /^\d+$/.test(String(tray.state)) ? parseInt(tray.state, 10) + 1 : 0;
+    return { slots, online, canvas: conn ? conn.state === "on" : null, active };
+  }
+
+  /** The spool Spoolman has in a slot, if any. */
+  _spoolInSlot(n, spools) {
+    const loc = ssFold(this._slotLocations()[n - 1]);
+    return spools.find((s) => ssFold(s.location) === loc) || null;
+  }
+
+  /** Spools that could be in a slot, closest to what the printer reports first. */
+  _candidates(slot) {
+    const c = this._cfg;
+    const slotLocs = new Set(this._slotLocations().map(ssFold));
+    return (this._all || [])
+      .filter((s) => !s.archived && !slotLocs.has(ssFold(s.location))
+        && !c.dimmed_locations.some((l) => ssFold(l) === ssFold(s.location)))
+      .map((s) => ({ s, m: slot && slot.loaded ? ssMatch(slot, s) : { score: 0, good: false } }))
+      .sort((a, b) => a.m.score - b.m.score);
+  }
+
+  _tapSlot(n) {
+    const sp = this._spoolInSlot(n, this._all || []);
+    if (sp) this._openMenu(sp.entity);
+    else this._openMenu(`@slot:${n}`);
+  }
+
+  /** Puts a spool in a slot; the one already there goes to storage_location. */
+  async _assign(sp, n) {
+    if (!sp || !n) return false;
+    const p = this._cfg.printer;
+    const loc = this._slotLocations()[n - 1];
+    const prev = this._spoolInSlot(n, this._all || []);
+    if (prev && prev !== sp && p.storage_location) {
+      try {
+        await this._hass.callService("spoolman", "patch_spool", { id: Number(prev.id), location: p.storage_location });
+      } catch (e) {
+        this._menuError = `${SS_T[ssLang(this._hass)].failed}: ${(e && e.message) || e}`;
+        if (this._menu) this._render();
+        return false;
+      }
+    }
+    return this._move(sp, loc);
+  }
+
+  _printerHtml(spools, fmt, t) {
+    const p = this._cfg.printer;
+    if (!p) return "";
+    const st = this._printerState();
+    const status = !st.online ? t.printer_offline : st.canvas === false ? t.canvas_off : "";
+    const cells = st.slots.map((slot) => {
+      const sp = this._spoolInSlot(slot.n, spools);
+      const active = st.active === slot.n;
+      const label = `<div class="plabel">${slot.label}${active ? ` · ${ssEsc(t.printing)}` : ""}</div>`;
+      const reported = slot.name || [slot.brand, slot.type].filter(Boolean).join(" ");
+      let inner;
+      if (sp) {
+        const m = slot.loaded ? ssMatch(slot, sp) : null;
+        inner = this._tile(sp, false, fmt, t).replace('data-action="open"', `data-action="slot" data-slot="${slot.n}"`).replace(`data-value="${ssEsc(sp.entity)}"`, `data-value="${slot.n}"`)
+          + (m && !m.good ? `<div class="warn" title="${ssEsc(t.reported(reported))}">${ssEsc(t.mismatch)}</div>` : "");
+      } else if (slot.loaded) {
+        // Filament the printer reports but Spoolman does not place here.
+        const ghost = { colors: slot.color ? [slot.color] : [], pct: 100, direction: "coaxial" };
+        const best = this._candidates(slot)[0];
+        inner = `<div class="spool ghost" role="button" tabindex="0" data-action="slot" data-value="${slot.n}">`
+          + ssSpoolSvg(ghost, this._cfg.spool_view)
+          + `<div class="name">${ssEsc(slot.name || slot.type || "?")}</div>`
+          + `<div class="meta">${ssEsc(t.not_in_spoolman)}</div>`
+          + (best && best.m.good ? `<div class="suggest">${ssEsc(best.s.name)} ?</div>` : "")
+          + `</div>`;
+      } else {
+        inner = `<div class="slot" role="button" tabindex="0" data-action="slot" data-value="${slot.n}">`
+          + `<svg viewBox="-50 -50 100 100" aria-hidden="true"><circle r="40"/></svg><div>${ssEsc(t.slot_empty)}</div></div>`;
+      }
+      return `<div class="pslot${active ? " active" : ""}">${label}${inner}</div>`;
+    }).join("");
+    return `<div class="printer${st.online ? "" : " off"}"><div class="pbox">`
+      + `<div class="plid"><span class="dname">${ssEsc(p.name || "CANVAS")}</span>`
+      + (status ? `<span class="screen">${ssEsc(status)}</span>` : "")
+      + `</div><div class="pslots">${cells}</div></div></div>`;
+  }
+
   _dryerHtml(spools, fmt, t) {
     const dryer = this._cfg.dryer;
     if (!dryer) return "";
@@ -987,7 +1168,20 @@ class SpoolShelfCard extends HTMLElement {
     const err = this._menuError ? `<div class="err">${ssEsc(this._menuError)}</div>` : "";
     const close = `<button class="btn x" data-action="close" aria-label="${ssEsc(t.close)}">✕</button>`;
     let inner;
-    if (this._menu === "@dryer") {
+    if (this._slotOfMenu()) {
+      const n = this._slotOfMenu();
+      const slot = ssReadSlot(this._hass, c.printer.prefix, n);
+      const reported = slot.name || [slot.brand, slot.type].filter(Boolean).join(" ");
+      const list = this._candidates(slot);
+      inner = `<div class="shead2"><div><div class="name">${ssEsc(t.which_spool(slot.label))}</div>`
+        + (reported ? `<div class="meta">${ssEsc(t.reported(reported))}</div>` : "")
+        + `</div>${close}</div>`
+        + (list.length
+          ? `<div class="pick">${list.map(({ s, m }) => `<button class="btn${m.good ? " good" : ""}" data-action="assign" data-value="${ssEsc(s.entity)}"${m.good ? ` data-match="${ssEsc(t.match)}"` : ""}>`
+            + `<span class="dot" style="background:${(s.colors[0] || { hex: "#9E9E9E" }).hex}"></span>`
+            + `${ssEsc([s.name, s.material].filter(Boolean).join(" · "))}${s.location ? ` · ${ssEsc(s.location)}` : ""}</button>`).join("")}</div>`
+          : `<div class="since">${ssEsc(t.no_spool)}</div>`);
+    } else if (this._menu === "@dryer") {
       const candidates = (this._all || []).filter((s) => !s.archived
         && ssFold(s.location) !== ssFold(c.dryer && c.dryer.location)
         && !c.dimmed_locations.some((l) => ssFold(l) === ssFold(s.location)));
@@ -1011,11 +1205,15 @@ class SpoolShelfCard extends HTMLElement {
         inner = head + `<div class="since">${ssEsc(t.no_id)}</div>` + links;
       } else {
         const dryLoc = c.dryer && c.dryer.location;
-        const locs = this._locations().filter((l) => ssFold(l) !== ssFold(sp.location) && ssFold(l) !== ssFold(dryLoc));
+        const slotLocs = this._slotLocations();
+        const slotSet = new Set(slotLocs.map(ssFold));
+        const locs = this._locations().filter((l) => ssFold(l) !== ssFold(sp.location) && ssFold(l) !== ssFold(dryLoc) && !slotSet.has(ssFold(l)));
+        const slotBtns = slotLocs.map((l, i) => (ssFold(l) === ssFold(sp.location) ? ""
+          : `<button class="btn slotbtn" data-action="assign-here" data-value="${i + 1}">A${i + 1}</button>`)).join("");
         const dryBtn = dryLoc && ssFold(dryLoc) !== ssFold(sp.location)
           ? `<button class="btn dry" data-action="move" data-value="${ssEsc(dryLoc)}">${ssEsc(c.dryer.name || dryLoc)}</button>` : "";
         inner = head
-          + `<div><div class="lbl">${ssEsc(t.move_to)}</div><div class="locs">${dryBtn}`
+          + `<div><div class="lbl">${ssEsc(t.move_to)}</div><div class="locs">${slotBtns}${dryBtn}`
           + locs.map((l) => `<button class="btn" data-action="move" data-value="${ssEsc(l)}">${ssEsc(l)}</button>`).join("")
           + `</div><div class="row" style="margin-top:6px"><input class="newloc" type="text" placeholder="${ssEsc(t.other_location)}" data-action="move-input">`
           + `<button class="btn" data-action="move-input">${ssEsc(t.move)}</button></div></div>`
@@ -1035,7 +1233,7 @@ class SpoolShelfCard extends HTMLElement {
     if (!this._hass || !this._cfg) return 3;
     const sections = this._model(this._spoolsAll());
     const per = this._cfg.compact ? 6 : 4;
-    const rows = (this._cfg.dryer ? 3.5 : 0) + sections.reduce((n, s) => n + 0.5 + Math.ceil(s.spools.length / per) * (this._cfg.compact ? 2 : 3), 1);
+    const rows = (this._cfg.dryer ? 3.5 : 0) + (this._cfg.printer ? 4 : 0) + sections.reduce((n, s) => n + 0.5 + Math.ceil(s.spools.length / per) * (this._cfg.compact ? 2 : 3), 1);
     return Math.max(2, Math.ceil(rows));
   }
 
@@ -1071,6 +1269,18 @@ function ssNormConfig(c) {
     tap_action: SS_TAPS.includes(c.tap_action) ? c.tap_action : "menu",
     spool_view: SS_VIEWS.includes(c.spool_view) ? c.spool_view : "front",
     dryer: ssNormDryer(c.dryer),
+    printer: ssNormPrinter(c.printer),
+  };
+}
+
+function ssNormPrinter(p) {
+  if (!p || typeof p !== "object" || !ssOk(p.prefix)) return null;
+  const str = (v) => (ssOk(v) ? String(v).trim() : "");
+  return {
+    prefix: String(p.prefix).trim().replace(/^(sensor|binary_sensor)\./, "").replace(/_+$/, ""),
+    name: str(p.name),
+    location_prefix: str(p.location_prefix) || "CANVAS",
+    storage_location: str(p.storage_location),
   };
 }
 
@@ -1120,6 +1330,15 @@ class SpoolShelfCardEditor extends HTMLElement {
     });
   }
 
+  /** Elegoo entity prefixes: every sensor.<prefix>_a1_color with its _a1_attributes. */
+  _printerPrefixes() {
+    const states = this._hass.states;
+    return Object.keys(states)
+      .map((e) => /^sensor\.(.+)_a1_color$/.exec(e))
+      .filter((m) => m && states[`sensor.${m[1]}_a1_attributes`])
+      .map((m) => ({ value: m[1], label: m[1] }));
+  }
+
   _locationOptions() {
     const states = this._hass.states;
     const c = ssNormConfig(this._config);
@@ -1153,6 +1372,10 @@ class SpoolShelfCardEditor extends HTMLElement {
       show_filters: c.show_filters,
       tap_action: c.tap_action,
       spool_view: c.spool_view,
+      printer: c.printer ? {
+        prefix: c.printer.prefix, name: c.printer.name,
+        location_prefix: c.printer.location_prefix, storage_location: c.printer.storage_location,
+      } : {},
       dryer: c.dryer ? {
         location: c.dryer.location, name: c.dryer.name,
         temperature_entity: c.dryer.temperature_entity, humidity_entity: c.dryer.humidity_entity,
@@ -1181,6 +1404,12 @@ class SpoolShelfCardEditor extends HTMLElement {
       { name: "show_archived", label: t.e_archived, selector: { boolean: {} } },
       { name: "spoolman_url", label: t.e_url, selector: { text: { type: "url" } } },
       { name: "tap_action", label: t.e_tap, selector: { select: { mode: "dropdown", options: SS_TAPS.map((a) => ({ value: a, label: t["tap_" + a] })) } } },
+      { type: "expandable", name: "printer", title: t.e_printer, schema: [
+        { name: "prefix", label: t.e_printer_prefix, selector: { select: { custom_value: true, options: this._printerPrefixes() } } },
+        { name: "name", label: t.e_printer_name, selector: { text: {} } },
+        { name: "location_prefix", label: t.e_printer_loc, selector: { text: {} } },
+        { name: "storage_location", label: t.e_printer_storage, selector: { select: { custom_value: true, options: locations } } },
+      ] },
       { type: "expandable", name: "dryer", title: t.e_dryer, schema: [
         { name: "location", label: t.e_dryer_location, selector: { select: { custom_value: true, options: locations } } },
         { name: "name", label: t.e_dryer_name, selector: { text: {} } },
@@ -1224,6 +1453,13 @@ class SpoolShelfCardEditor extends HTMLElement {
     const cap = ssNum(d.capacity);
     if (cap !== null && cap >= 1) dry.capacity = Math.round(cap);
     put("dryer", dry, !!dry.location);
+    const pr = v.printer || {};
+    const prn = {};
+    for (const k of ["prefix", "name", "storage_location"]) {
+      if (typeof pr[k] === "string" && pr[k].trim()) prn[k] = pr[k].trim();
+    }
+    if (typeof pr.location_prefix === "string" && pr.location_prefix.trim() && pr.location_prefix.trim() !== "CANVAS") prn.location_prefix = pr.location_prefix.trim();
+    put("printer", prn, !!prn.prefix);
     const ents = ssList(v.entities);
     put("entities", ents, ents.length > 0);
     if (ssStable(next) === ssStable(this._config)) return;
