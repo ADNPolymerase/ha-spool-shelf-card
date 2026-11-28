@@ -24,9 +24,13 @@ Vos bobines de filament [Spoolman](https://github.com/Donkie/Spoolman) dans une 
 - Une section par emplacement, dans l'ordre choisi. Les emplacements listés dans `dimmed_locations` (les bobines en commande, par exemple) passent en dernier, estompés, avec une bordure pointillée et sans pourcentage.
 - Chaque bobine : couleur du filament (multicolore en secteurs ou en bandes), nom, fabricant et matière, poids restant et pourcentage. Les couleurs très claires ou très sombres reçoivent un liseré pour rester visibles dans les deux thèmes.
 - En-tête avec le nombre de bobines, le poids total et le nombre de bobines sous le seuil de stock bas. Sous ce seuil, le poids s'affiche en rouge.
-- Un clic ouvre la bobine dans Spoolman quand son URL est renseignée, sinon la fiche Home Assistant.
+- Groupement par emplacement, matière, famille de couleur ou fabricant, tri par nom, poids restant, matière ou couleur, et filtre par matière avec un bouton par matière.
+- Un appui ouvre un menu pour déplacer la bobine (au séchoir ou vers un emplacement), corriger son poids ou l'archiver. Les modifications partent vers Spoolman par l'action `spoolman.patch_spool` de l'intégration.
+- Un séchoir dessiné en boîte en haut de la carte : ses bobines, ses places libres (un appui permet de choisir la bobine à sécher), température et humidité de vos capteurs, et la durée de séchage de chaque bobine.
 - Éditeur visuel pour toutes les options, anglais et français (suit la langue de Home Assistant), compatible avec la disposition en sections.
 - Ne lit que des entités Home Assistant, jamais l'API Spoolman : fonctionne quand Home Assistant est ouvert en HTTPS.
+
+![Menu d'une bobine](https://raw.githubusercontent.com/ADNPolymerase/ha-spool-shelf-card/main/docs/menu.fr.png)
 
 ## Prérequis
 
@@ -52,9 +56,13 @@ Copier `dist/ha-spool-shelf-card.js` dans `config/www/`, puis ajouter `/local/ha
 | `low_threshold` | `200` | Poids en grammes sous lequel une bobine est en stock bas. |
 | `dimmed_locations` | `["En commande"]` | Emplacements affichés en dernier, estompés. `[]` pour aucun. |
 | `location_order` | | Emplacements affichés en premier, dans cet ordre. Les autres suivent par ordre alphabétique. |
-| `sort` | `name` | Ordre dans un emplacement : `name` (nom), `remaining` (restant, le plus bas d'abord) ou `material` (matière). |
+| `group_by` | `location` | Sections par `location` (emplacement), `material` (matière), `color` (famille de couleur) ou `vendor` (fabricant). Les emplacements estompés restent à part, en dernier. |
+| `sort` | `name` | Ordre dans une section : `name` (nom), `remaining` (restant, le plus bas d'abord), `material` (matière) ou `color` (couleur). |
+| `show_filters` | `false` | Un bouton par matière au-dessus des bobines. |
+| `tap_action` | `menu` | Effet d'un appui : `menu` (déplacer, poids, archiver), `spoolman` (ouvre `spoolman_url`) ou `more-info` (fiche Home Assistant). |
+| `dryer` | | Le séchoir, voir plus bas. |
 | `show_archived` | `false` | Afficher les bobines archivées. L'intégration doit aussi les récupérer (son option *afficher les archivées*). |
-| `spoolman_url` | | Adresse de Spoolman. Un clic ouvre alors `<url>/spool/show/<id>`. |
+| `spoolman_url` | | Adresse de Spoolman, pour le bouton *Ouvrir dans Spoolman* (`<url>/spool/show/<id>`). |
 | `entities` | toutes | Liste de `sensor.spoolman_spool_<id>` à afficher, à la place de la découverte automatique. |
 | `compact` | `false` | Tuiles plus petites. |
 
@@ -84,6 +92,30 @@ compact: true
 entities:
   - sensor.spoolman_spool_3
   - sensor.spoolman_spool_7
+```
+
+### Séchoir
+
+Le séchoir est un emplacement Spoolman : mettre une bobine au séchoir la déplace vers cet emplacement.
+
+| Option | Description |
+|---|---|
+| `location` | L'emplacement Spoolman utilisé pour le séchoir. Obligatoire. |
+| `name` | Nom affiché sur le séchoir. Par défaut, l'emplacement. |
+| `temperature_entity`, `humidity_entity` | Capteurs affichés sur l'écran du séchoir. Au-dessus de 30 °C, le séchoir est dessiné en chauffe. |
+| `capacity` | Nombre de bobines qu'il contient, dessinées en places libres. |
+| `since_field` | Un champ extra Spoolman (*Paramètres → Champs supplémentaires → Bobine*, type texte) où la carte écrit l'heure d'entrée au séchoir, pour afficher la durée de séchage. |
+
+```yaml
+type: custom:ha-spool-shelf-card
+show_filters: true
+dryer:
+  location: Séchoir
+  name: Sunlu S2
+  temperature_entity: sensor.sechoir_temperature
+  humidity_entity: sensor.sechoir_humidite
+  capacity: 2
+  since_field: dried_at
 ```
 
 ## Lecture des valeurs

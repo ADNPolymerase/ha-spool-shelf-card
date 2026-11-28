@@ -27,7 +27,10 @@
   <button data-toggle="theme">Light / dark</button>
   <button data-toggle="lang">EN / FR</button>
   <button data-toggle="compact">Compact</button>
-  <select id="sort"><option value="name">Sort: name</option><option value="remaining">Sort: remaining</option><option value="material">Sort: material</option></select>
+  <button data-toggle="filters">Filters</button>
+  <button data-toggle="dryer">Dryer</button>
+  <select id="sort"><option value="name">Sort: name</option><option value="remaining">Sort: remaining</option><option value="material">Sort: material</option><option value="color">Sort: colour</option></select>
+  <select id="group"><option value="location">Group: location</option><option value="material">Group: material</option><option value="color">Group: colour</option><option value="vendor">Group: vendor</option></select>
   <select id="width"><option value="760">Wide</option><option value="420">Narrow</option><option value="340">Phone</option></select>
 </div>
 <div id="wrap"></div>
@@ -47,21 +50,21 @@ customElements.define("ha-card", class extends HTMLElement {
 await import("../dist/ha-spool-shelf-card.js");
 
 // The spools of the README screenshot. Remaining weights are made up to show
-// the levels; initial weights are the real ones.
+// the levels; initial weights are the real ones. Two of them are in the dryer.
 const A = "Atelier", C = "En commande";
 const SPOOLS = [
   ["Noir", "Elegoo", "PLA", "000000", 1000, 640, A],
   ["Blanc", "Elegoo", "PLA", "FFFFFF", 1000, 820, A],
   ["Blanc mat", "Elegoo", "PLA", "F6F6F6", 1000, 1000, A],
   ["Gris ardoise mat", "Elegoo", "PLA", "969799", 1000, 455, A],
-  ["Soie or", "Elegoo", "PLA", "FFD10E", 1000, 910, A],
+  ["Soie or", "Elegoo", "PLA", "FFD10E", 1000, 910, "Séchoir"],
   ["Rouge franc", "Elegoo", "PLA", "EA140E", 1000, 160, A],
   ["Bleu foncé", "Elegoo", "PLA", "2240AF", 1000, 730, A],
   ["Vert", "Elegoo", "PLA", "02E601", 1000, 980, A],
   ["Bleu clair", "eSun", "PLA", "4D9CE1", 1000, 300, A],
   ["Translucide", "Elegoo", "PLA", "E9E9E7", 1000, 870, A],
   ["CR-PETG Blanc", "Creality", "PETG", "FFFFFF", 1000, 1000, A],
-  ["Hyper PETG-CF Gris nuit", "Creality", "PETG-CF", "4F4F4F", 1000, 590, A],
+  ["Hyper PETG-CF Gris nuit", "Creality", "PETG-CF", "4F4F4F", 1000, 590, "Séchoir"],
   ["ASA Gris", "Anycubic", "ASA", "63666A", 1000, 95, A],
   ["TPU 95A Noir", "Elegoo", "TPU", "080707", 1000, 940, A],
   ["PLA+ Jaune", "Elegoo", "PLA+", "FEF406", 1000, 1000, C],
@@ -74,15 +77,24 @@ const SPOOLS = [
   ["Bois Teck", "Elegoo", "PLA", "A0764F", 250, 250, C],
 ];
 
+// Spoolman as the card sees it: spool data that patch_spool changes.
+const DATA = SPOOLS.map(([name, vendor, material, hex, weight, left, location]) => ({ name, vendor, material, hex, weight, left, location, archived: false, extra: {} }));
+DATA[4].extra.dried_at = new Date(Date.now() - 3 * 3600e3).toISOString();
+DATA[11].extra.dried_at = new Date(Date.now() - 50 * 60e3).toISOString();
+
 function states() {
-  const s = {};
-  SPOOLS.forEach(([name, vendor, material, hex, weight, left, location], i) => {
+  const s = {
+    "sensor.dryer_temperature": { entity_id: "sensor.dryer_temperature", state: "50.2", attributes: { unit_of_measurement: "°C", device_class: "temperature" } },
+    "sensor.dryer_humidity": { entity_id: "sensor.dryer_humidity", state: "14", attributes: { unit_of_measurement: "%", device_class: "humidity" } },
+  };
+  DATA.forEach(({ name, vendor, material, hex, weight, left, location, archived, extra }, i) => {
     const id = i + 1;
     s[`sensor.spoolman_spool_${id}`] = {
       entity_id: `sensor.spoolman_spool_${id}`, state: String(left),
       attributes: {
         id, friendly_name: `${vendor} ${name} ${material}`, unit_of_measurement: "g",
-        device_class: "weight", archived: false, location,
+        device_class: "weight", archived, location,
+        ...Object.fromEntries(Object.entries(extra).map(([k, v]) => ["extra_" + k, v])),
         remaining_weight: left, used_weight: weight - left, initial_weight: weight,
         filament_id: 100 + id, filament_name: name, filament_material: material,
         filament_vendor_id: 1, filament_vendor_name: vendor, filament_color_hex: hex,
@@ -94,9 +106,21 @@ function states() {
 }
 
 const card = document.createElement("ha-spool-shelf-card");
-const cfg = { type: "custom:ha-spool-shelf-card", sort: "name", compact: false };
+const DRYER = { location: "Séchoir", name: "Sunlu S2", temperature_entity: "sensor.dryer_temperature", humidity_entity: "sensor.dryer_humidity", capacity: 2, since_field: "dried_at" };
+const cfg = { type: "custom:ha-spool-shelf-card", sort: "name", compact: false, show_filters: true, dryer: DRYER };
 let lang = "en";
-const hass = () => ({ states: states(), language: lang, locale: { language: lang } });
+const hass = () => ({
+  states: states(), language: lang, locale: { language: lang },
+  callService: async (domain, service, data) => {
+    document.getElementById("log").textContent = `${domain}.${service} ${JSON.stringify(data)}`;
+    const sp = DATA[data.id - 1];
+    if (data.location !== undefined) sp.location = data.location;
+    if (data.remaining_weight !== undefined) sp.left = data.remaining_weight;
+    if (data.archived !== undefined) sp.archived = data.archived;
+    if (data.extra) sp.extra = { ...data.extra };
+    setTimeout(() => { card.hass = hass(); }, 50);
+  },
+});
 card.setConfig(Object.freeze({ ...cfg }));
 card.hass = hass();
 document.getElementById("wrap").appendChild(card);
@@ -110,8 +134,11 @@ document.querySelector(".bar").addEventListener("click", (e) => {
   if (t === "theme") document.body.className = document.body.className === "light" ? "dark" : "light";
   if (t === "lang") { lang = lang === "en" ? "fr" : "en"; card.hass = hass(); }
   if (t === "compact") { cfg.compact = !cfg.compact; apply(); }
+  if (t === "filters") { cfg.show_filters = !cfg.show_filters; apply(); }
+  if (t === "dryer") { if (cfg.dryer) delete cfg.dryer; else cfg.dryer = DRYER; apply(); }
 });
 document.getElementById("sort").addEventListener("change", (e) => { cfg.sort = e.target.value; apply(); });
+document.getElementById("group").addEventListener("change", (e) => { cfg.group_by = e.target.value; apply(); });
 document.getElementById("width").addEventListener("change", (e) => { document.getElementById("wrap").style.maxWidth = e.target.value + "px"; });
 
 // ?lang=fr&theme=dark&compact=1&width=420 for scripted screenshots.
@@ -120,8 +147,10 @@ if (q.get("theme") === "dark") document.body.className = "dark";
 if (q.get("lang")) { lang = q.get("lang"); }
 if (q.get("compact")) cfg.compact = true;
 if (q.get("shot")) { document.querySelector(".bar").style.display = "none"; document.getElementById("wrap").style.padding = "12px"; }
+if (q.get("group")) cfg.group_by = q.get("group");
 if (q.get("width")) document.getElementById("wrap").style.maxWidth = q.get("width") + "px";
 apply();
+if (q.get("menu")) setTimeout(() => card._openMenu("sensor.spoolman_spool_" + q.get("menu")), 100);
 </script>
 </body>
 </html>

@@ -24,9 +24,13 @@ Your [Spoolman](https://github.com/Donkie/Spoolman) filament spools in a Lovelac
 - One section per location, in the order you choose. Locations listed in `dimmed_locations` (spools on order, for example) come last, faded, with a dashed border and no percentage.
 - Each spool: filament colour (multi-colour filaments in sectors or bands), name, vendor and material, weight left and percentage. Light and very dark colours get an outline so they stay visible in both themes.
 - Header with the number of spools, the total weight and how many spools are below your low stock threshold. Spools below it show their weight in red.
-- A click opens the spool in Spoolman when its URL is set, otherwise the Home Assistant more-info dialog.
+- Group by location, material, colour family or vendor, sort by name, weight left, material or colour, and filter by material with one button per material.
+- A tap opens a menu to move the spool (to the dryer or any location), correct its weight or archive it. Changes go to Spoolman through the integration's `spoolman.patch_spool` action.
+- A dryer drawn as a box at the top: its spools, free slots (tap one to pick a spool to dry), temperature and humidity from your sensors, and how long each spool has been drying.
 - Visual editor for every option, English and French (follows your Home Assistant language), sections layout support.
 - Reads only Home Assistant entities, never the Spoolman API, so it works when Home Assistant is opened over HTTPS.
+
+![Spool menu](https://raw.githubusercontent.com/ADNPolymerase/ha-spool-shelf-card/main/docs/menu.png)
 
 ## Requirements
 
@@ -52,9 +56,13 @@ Copy `dist/ha-spool-shelf-card.js` to `config/www/`, then add `/local/ha-spool-s
 | `low_threshold` | `200` | Grams below which a spool counts as low. |
 | `dimmed_locations` | `["En commande"]` | Locations shown last, faded. `[]` for none. |
 | `location_order` | | Locations shown first, in this order. The others follow alphabetically. |
-| `sort` | `name` | Order within a location: `name`, `remaining` (least first) or `material`. |
+| `group_by` | `location` | Sections by `location`, `material`, `color` (colour family) or `vendor`. Dimmed locations stay apart, last. |
+| `sort` | `name` | Order within a section: `name`, `remaining` (least first), `material` or `color`. |
+| `show_filters` | `false` | One button per material above the spools. |
+| `tap_action` | `menu` | What a tap does: `menu` (move, weight, archive), `spoolman` (opens `spoolman_url`) or `more-info`. |
+| `dryer` | | The dryer, see below. |
 | `show_archived` | `false` | Show archived spools. The integration must fetch them too (its own *show archived* option). |
-| `spoolman_url` | | Spoolman address. A click then opens `<url>/spool/show/<id>`. |
+| `spoolman_url` | | Spoolman address, for the *Open in Spoolman* button (`<url>/spool/show/<id>`). |
 | `entities` | every spool | List of `sensor.spoolman_spool_<id>` to show, in place of automatic discovery. |
 | `compact` | `false` | Smaller tiles. |
 
@@ -84,6 +92,30 @@ compact: true
 entities:
   - sensor.spoolman_spool_3
   - sensor.spoolman_spool_7
+```
+
+### Dryer
+
+The dryer is a Spoolman location: putting a spool in it moves the spool there.
+
+| Option | Description |
+|---|---|
+| `location` | The Spoolman location used for the dryer. Required. |
+| `name` | Name shown on the dryer. Defaults to the location. |
+| `temperature_entity`, `humidity_entity` | Sensors shown on the dryer's screen. Above 30 °C the dryer is drawn as heating. |
+| `capacity` | Spools it holds, drawn as free slots. |
+| `since_field` | A Spoolman extra field (*Settings → Extra fields → Spool*, type text) in which the card writes when a spool enters the dryer, to show how long it has been drying. |
+
+```yaml
+type: custom:ha-spool-shelf-card
+show_filters: true
+dryer:
+  location: Dryer
+  name: Sunlu S2
+  temperature_entity: sensor.dryer_temperature
+  humidity_entity: sensor.dryer_humidity
+  capacity: 2
+  since_field: dried_at
 ```
 
 ## How the values are read

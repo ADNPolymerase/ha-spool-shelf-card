@@ -27,6 +27,8 @@ console.info(
 const SS_SPOOL_RE = /^sensor\.spoolman_spool_(\d+)$/;
 const SS_SORTS = ["name", "remaining", "material", "color"];
 const SS_GROUPS = ["location", "material", "color", "vendor"];
+const SS_TAPS = ["menu", "spoolman", "more-info"];
+const SS_WARM = 30; // °C above which the dryer is shown as heating
 // Colour families, in display order.
 const SS_FAMILIES = ["white", "grey", "black", "red", "pink", "orange", "brown", "yellow", "green", "blue", "purple", "multi", "none"];
 const SS_DEFAULT_DIMMED = ["En commande"];
@@ -59,6 +61,34 @@ const SS_T = {
     group_color: "Colour",
     group_vendor: "Vendor",
     e_filters: "Material filter buttons",
+    move_to: "Move to",
+    other_location: "Other location",
+    move: "Move",
+    weight_left: "Weight left",
+    save: "Save",
+    archive: "Archive",
+    confirm: "Confirm archiving",
+    unarchive: "Unarchive",
+    open_spoolman: "Open in Spoolman",
+    details: "Details",
+    close: "Close",
+    free: "Free",
+    put_in_dryer: "Put a spool in the dryer",
+    nothing_to_dry: "No spool to put in the dryer.",
+    since: (d) => `for ${d}`,
+    no_id: "This spool has no Spoolman ID: it can only be opened.",
+    failed: "Spoolman refused the change",
+    e_tap: "Tap on a spool",
+    tap_menu: "Menu (move, weight, archive)",
+    tap_spoolman: "Open in Spoolman",
+    "tap_more-info": "Home Assistant details",
+    e_dryer: "Dryer",
+    e_dryer_location: "Dryer location (a Spoolman location)",
+    e_dryer_name: "Name shown",
+    e_dryer_temp: "Temperature sensor",
+    e_dryer_hum: "Humidity sensor",
+    e_dryer_cap: "Spools it holds",
+    e_dryer_since: "Spoolman extra field holding the drying start (optional)",
     all: "All",
     no_material: "No material",
     no_vendor: "No vendor",
@@ -94,6 +124,34 @@ const SS_T = {
     group_color: "Couleur",
     group_vendor: "Fabricant",
     e_filters: "Boutons de filtre par matière",
+    move_to: "Déplacer vers",
+    other_location: "Autre emplacement",
+    move: "Déplacer",
+    weight_left: "Poids restant",
+    save: "Enregistrer",
+    archive: "Archiver",
+    confirm: "Confirmer l'archivage",
+    unarchive: "Désarchiver",
+    open_spoolman: "Ouvrir dans Spoolman",
+    details: "Détails",
+    close: "Fermer",
+    free: "Libre",
+    put_in_dryer: "Mettre une bobine au séchoir",
+    nothing_to_dry: "Aucune bobine à mettre au séchoir.",
+    since: (d) => `depuis ${d}`,
+    no_id: "Cette bobine n'a pas d'identifiant Spoolman : elle peut seulement être ouverte.",
+    failed: "Spoolman a refusé la modification",
+    e_tap: "Appui sur une bobine",
+    tap_menu: "Menu (déplacer, poids, archiver)",
+    tap_spoolman: "Ouvrir dans Spoolman",
+    "tap_more-info": "Fiche Home Assistant",
+    e_dryer: "Séchoir",
+    e_dryer_location: "Emplacement du séchoir (un emplacement Spoolman)",
+    e_dryer_name: "Nom affiché",
+    e_dryer_temp: "Capteur de température",
+    e_dryer_hum: "Capteur d'humidité",
+    e_dryer_cap: "Nombre de bobines qu'il contient",
+    e_dryer_since: "Champ extra Spoolman du début de séchage (facultatif)",
     all: "Toutes",
     no_material: "Matière inconnue",
     no_vendor: "Fabricant inconnu",
@@ -268,9 +326,12 @@ function ssReadSpool(hass, entityId) {
   }
   const archived = a.archived === true || String(a.archived).toLowerCase() === "true";
 
+  // Spoolman extra fields, flattened by the integration as extra_<key>.
+  const extra = {};
+  for (const k of Object.keys(a)) if (k.startsWith("extra_")) extra[k.slice(6)] = a[k];
   const family = ssFamily(colors);
   const hsl = colors.length ? ssHsl(colors[0].hex) : [999, 0, 0];
-  return { entity: entityId, id, name, material, vendor, colors, direction, family, hsl, initial, remaining, pct, location, archived };
+  return { entity: entityId, id, name, material, vendor, colors, direction, family, hsl, initial, remaining, pct, location, archived, extra };
 }
 
 function ssFmt(hass) {
@@ -290,6 +351,25 @@ function ssFmt(hass) {
     weight: (n) => (n >= 1000 ? kg.format(n / 1000) : g.format(Math.round(n))),
     pct: (n) => pc.format(n / 100),
   };
+}
+
+/** "3 h", "45 min", "2 d" in the user's language. */
+function ssDuration(ms, hass) {
+  const loc = ssLocale(hass);
+  const min = Math.max(0, Math.round(ms / 60000));
+  const [n, unit] = min < 60 ? [min, "minute"] : min < 48 * 60 ? [Math.floor(min / 60), "hour"] : [Math.floor(min / 1440), "day"];
+  try { return new Intl.NumberFormat(loc, { style: "unit", unit, unitDisplay: "short" }).format(n); }
+  catch (e) { return `${n} ${unit[0]}`; }
+}
+
+/** A sensor value with its unit, or null. */
+function ssReading(hass, entityId, digits) {
+  const st = entityId && hass.states[entityId];
+  if (!st || ssNum(st.state) === null) return null;
+  const n = ssNum(st.state);
+  const unit = (st.attributes && st.attributes.unit_of_measurement) || "";
+  const txt = new Intl.NumberFormat(ssLocale(hass), { maximumFractionDigits: digits }).format(n);
+  return { value: n, text: unit === "%" ? `${txt} %` : `${txt} ${unit}`.trim() };
 }
 
 // ── Drawing ──────────────────────────────────────────────────────────────────
@@ -381,7 +461,9 @@ ha-card { padding: 14px 14px 12px; }
 .chip.on { background: var(--primary-color); border-color: var(--primary-color); color: var(--text-primary-color, #fff); }
 .chip.on span { color: inherit; opacity: .8; }
 .section { padding: 8px 0 4px; border-top: 1px solid var(--divider-color); }
-.head + .section { border-top: none; }
+.head + .section, .filters + .section, .dryer + .section { border-top: none; }
+.dryer .grid { grid-template-columns: repeat(auto-fill, 96px); }
+.compact .dryer .grid { grid-template-columns: repeat(auto-fill, 72px); }
 .section.dim { border: 1px dashed var(--divider-color); border-radius: 12px; padding: 8px 8px 4px; margin-top: 10px; opacity: .6; }
 .shead { display: flex; align-items: baseline; gap: 8px; margin: 0 2px 6px; font-size: .8rem; color: var(--secondary-text-color); }
 .loc { font-weight: 600; color: var(--primary-text-color); background: var(--secondary-background-color); border-radius: 999px; padding: 1px 9px; }
@@ -404,6 +486,40 @@ ha-card { padding: 14px 14px 12px; }
 .amount b { font-weight: 600; color: var(--primary-text-color); }
 .spool.low .amount b { color: var(--error-color); }
 .tag { margin-top: 2px; font-size: .68rem; color: var(--secondary-text-color); border: 1px solid var(--divider-color); border-radius: 999px; padding: 0 6px; }
+.dryer { margin: 4px 0 10px; }
+.dbox { position: relative; width: fit-content; min-width: 220px; max-width: 100%; box-sizing: border-box; border: 2px solid var(--secondary-text-color); border-radius: 14px; padding: 30px 6px 6px; background: var(--secondary-background-color); }
+.dryer.warm .dbox { border-color: var(--warning-color, #ffa600); background: color-mix(in srgb, var(--warning-color, #ffa600) 9%, var(--secondary-background-color)); }
+.dlid { position: absolute; left: 0; right: 0; top: 0; height: 22px; border-radius: 11px 11px 0 0; background: var(--secondary-text-color); display: flex; align-items: center; justify-content: space-between; padding: 0 10px; gap: 8px; }
+.dryer.warm .dlid { background: var(--warning-color, #ffa600); }
+.dname { font-size: .78rem; font-weight: 600; color: var(--card-background-color, #fff); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.screen { font-size: .74rem; font-variant-numeric: tabular-nums; font-family: ui-monospace, Menlo, monospace; color: var(--primary-text-color); background: var(--card-background-color, #fff); border-radius: 6px; padding: 0 6px; white-space: nowrap; }
+.slot { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; padding: 6px 4px; border-radius: 10px; cursor: pointer; color: var(--secondary-text-color); font-size: .78rem; }
+.slot:hover { background: var(--card-background-color); }
+.slot svg { width: 64px; height: 64px; }
+.compact .slot svg { width: 44px; height: 44px; }
+.slot circle { fill: none; stroke: var(--secondary-text-color); stroke-width: 2; stroke-dasharray: 5 5; }
+.since { font-size: .7rem; color: var(--secondary-text-color); }
+dialog { border: none; border-radius: 16px; padding: 0; max-width: min(420px, 92vw); width: 100%; background: var(--card-background-color, #fff); color: var(--primary-text-color); box-shadow: 0 8px 32px rgba(0,0,0,.35); }
+dialog::backdrop { background: rgba(0,0,0,.45); }
+.sheet { padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+.shead2 { display: flex; align-items: center; gap: 12px; }
+.shead2 .reel { width: 56px; height: 56px; flex: none; }
+.shead2 .name { margin: 0; font-size: 1rem; -webkit-line-clamp: 3; }
+.shead2 .x { margin-left: auto; align-self: flex-start; }
+.lbl { font-size: .78rem; font-weight: 600; color: var(--secondary-text-color); margin-bottom: 6px; }
+.locs { display: flex; flex-wrap: wrap; gap: 6px; }
+.row { display: flex; gap: 6px; align-items: center; }
+.row input { flex: 1; min-width: 0; font: inherit; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--divider-color); background: var(--secondary-background-color); color: var(--primary-text-color); }
+.btn { font: inherit; font-size: .85rem; cursor: pointer; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--divider-color); background: none; color: var(--primary-text-color); }
+.btn.primary { background: var(--primary-color); border-color: var(--primary-color); color: var(--text-primary-color, #fff); }
+.btn.dry { border-color: var(--warning-color, #ffa600); }
+.btn.danger { border-color: var(--error-color); color: var(--error-color); }
+.btn:disabled { opacity: .5; cursor: default; }
+.links { display: flex; flex-wrap: wrap; gap: 6px; justify-content: space-between; }
+.err { color: var(--error-color); font-size: .85rem; }
+.pick { display: flex; flex-direction: column; gap: 4px; max-height: 50vh; overflow: auto; }
+.pick .btn { display: flex; align-items: center; gap: 8px; text-align: left; }
+.dot { width: 14px; height: 14px; border-radius: 50%; flex: none; border: 1px solid var(--divider-color); }
 .empty { padding: 8px 2px; font-size: .9rem; color: var(--secondary-text-color); }
 .compact .grid { grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 2px; }
 .compact .reel { width: 44px; height: 44px; }
@@ -432,7 +548,24 @@ class SpoolShelfCard extends HTMLElement {
   set hass(hass) {
     this._hass = hass;
     if (!this._cfg) return;
-    if (this.shouldUpdate(hass)) this._render();
+    if (!this.shouldUpdate(hass)) return;
+    // A render replaces the menu and what is typed in it: wait until it closes.
+    if (this._menu) { this._dirty = true; return; }
+    this._render();
+  }
+
+  connectedCallback() {
+    // The "for 3 h" of the dryer moves on even when no entity changes.
+    if (!this._tick) this._tick = setInterval(() => {
+      if (this._cfg && this._cfg.dryer && this._cfg.dryer.since_field && this._hass && !this._menu) {
+        this._dirty = true;
+        this._render();
+      }
+    }, 60000);
+  }
+
+  disconnectedCallback() {
+    if (this._tick) { clearInterval(this._tick); this._tick = null; }
   }
 
   get hass() { return this._hass; }
@@ -532,7 +665,7 @@ class SpoolShelfCard extends HTMLElement {
     return sections;
   }
 
-  _tile(sp, dim, fmt, t) {
+  _tile(sp, dim, fmt, t, since) {
     const low = !dim && sp.remaining !== null && sp.remaining < this._cfg.low_threshold;
     const meta = [sp.vendor, sp.material].filter(Boolean).join(" · ");
     const weight = sp.remaining === null ? "" : `<b>${ssEsc(fmt.grams(sp.remaining))}</b>`;
@@ -544,6 +677,7 @@ class SpoolShelfCard extends HTMLElement {
       + `<div class="name">${ssEsc(sp.name)}</div>`
       + (meta ? `<div class="meta">${ssEsc(meta)}</div>` : "")
       + (amount ? `<div class="amount">${amount}</div>` : "")
+      + (since ? `<div class="since">${ssEsc(since)}</div>` : "")
       + (sp.archived ? `<div class="tag">${ssEsc(t.archived)}</div>` : "")
       + `</div>`;
   }
@@ -563,9 +697,19 @@ class SpoolShelfCard extends HTMLElement {
     }
     if (this._filter && !materials.has(this._filter)) this._filter = null;
     const shown = this._filter ? all.filter((s) => ssFold(s.material) === this._filter) : all;
-    const sections = this._model(shown);
+    const dryer = c.dryer;
+    const inDryer = dryer ? shown.filter((s) => ssFold(s.location) === ssFold(dryer.location)) : [];
+    const sections = this._model(dryer ? shown.filter((s) => !inDryer.includes(s)) : shown);
     this._spools = new Map();
     let count = 0, total = 0, low = 0;
+    for (const s of inDryer) {
+      this._spools.set(s.entity, s);
+      count++;
+      total += s.remaining || 0;
+      if (s.remaining !== null && s.remaining < c.low_threshold) low++;
+    }
+    for (const sp of all) if (!this._spools.has(sp.entity)) this._spools.set(sp.entity, sp);
+    this._all = all;
     for (const sec of sections) {
       for (const s of sec.spools) {
         this._spools.set(s.entity, s);
@@ -589,8 +733,8 @@ class SpoolShelfCard extends HTMLElement {
           .map(([k, m]) => `<button class="chip${this._filter === k ? " on" : ""}" data-action="filter" data-value="${ssEsc(k)}">${ssEsc(m.label)} <span>${m.n}</span></button>`).join("")
         + `</div>`
       : "";
-    const body = sections.length
-      ? sections.map((sec) => {
+    const body = (sections.length || dryer)
+      ? this._dryerHtml(inDryer, fmt, t) + sections.map((sec) => {
         const w = sec.spools.reduce((n, s) => n + (s.remaining || 0), 0);
         return `<div class="section${sec.dim ? " dim" : ""}">`
           + `<div class="shead"><span class="loc">${ssEsc(sec.label)}</span>`
@@ -600,8 +744,15 @@ class SpoolShelfCard extends HTMLElement {
       }).join("")
       : `<div class="empty">${ssEsc(t.empty)}</div>`;
     this.shadowRoot.innerHTML = `<style>${SS_STYLE}</style>`
-      + `<ha-card class="${c.compact ? "compact" : ""}">${head}${chips}${body}</ha-card>`;
+      + `<ha-card class="${c.compact ? "compact" : ""}">${head}${chips}${body}${this._menuHtml(fmt, t)}</ha-card>`;
     this._remember(this._hass);
+    if (this._menu) {
+      const d = this.shadowRoot.querySelector("dialog");
+      if (d && d.showModal && !d.open) {
+        d.addEventListener("close", () => { if (this._menu) this._closeMenu(); });
+        d.showModal();
+      }
+    }
   }
 
   /** The innermost element of the event path carrying a data-action. */
@@ -615,14 +766,28 @@ class SpoolShelfCard extends HTMLElement {
     if (!el) return;
     const action = el.getAttribute("data-action");
     const value = el.getAttribute("data-value") || "";
+    if (el.tagName && el.tagName.toUpperCase() === "INPUT" && ev.type === "click") return;
     if (action === "open") this._tap(value);
     else if (action === "filter") this._setFilter(value);
+    else if (action === "dryer-pick") this._openMenu("@dryer");
+    else if (action === "close") this._closeMenu();
+    else if (action === "move") this._move(this._menuSpool(), value);
+    else if (action === "dry") this._move(this._spools.get(value), this._cfg.dryer && this._cfg.dryer.location);
+    else if (action === "move-input") this._move(this._menuSpool(), this._inputValue(".newloc"));
+    else if (action === "save-weight") this._saveWeight(this._menuSpool(), this._inputValue(".weight"));
+    else if (action === "archive") this._archive(this._menuSpool(), el);
+    else if (action === "unarchive") this._patch(this._menuSpool(), { archived: false });
+    else if (action === "spoolman") { const id = this._menu; this._closeMenu(); this._open(id, "spoolman"); }
+    else if (action === "more-info") { const id = this._menu; this._closeMenu(); this._open(id, "more-info"); }
   }
 
   _onKey(ev) {
     if (ev.key !== "Enter" && ev.key !== " ") return;
     const el = this._actionOf(ev);
-    if (!el || (el.tagName && el.tagName.toUpperCase() === "BUTTON")) return; // buttons click by themselves
+    if (!el) return;
+    const tag = el.tagName ? el.tagName.toUpperCase() : "";
+    if (tag === "BUTTON") return; // buttons click by themselves
+    if (tag === "INPUT" && ev.key !== "Enter") return; // let spaces be typed
     ev.preventDefault();
     this._onActivate(ev);
   }
@@ -634,14 +799,16 @@ class SpoolShelfCard extends HTMLElement {
   }
 
   _tap(entityId) {
-    this._open(entityId);
+    const how = this._cfg.tap_action;
+    if (how === "menu") this._openMenu(entityId);
+    else this._open(entityId, how);
   }
 
-  /** The spool page in Spoolman when its URL is set, otherwise the more-info dialog. */
-  _open(entityId) {
+  /** The spool page in Spoolman, or the more-info dialog. */
+  _open(entityId, how) {
     const sp = this._spools && this._spools.get(entityId);
     if (!sp) return;
-    if (this._cfg.spoolman_url && sp.id !== null) {
+    if (how !== "more-info" && this._cfg.spoolman_url && sp.id !== null) {
       window.open(`${this._cfg.spoolman_url}/spool/show/${sp.id}`, "_blank", "noopener");
       return;
     }
@@ -650,11 +817,175 @@ class SpoolShelfCard extends HTMLElement {
     }));
   }
 
+  // ── Menu ──
+
+  _openMenu(entityId) {
+    this._menu = entityId;
+    this._menuError = null;
+    this._armed = false;
+    this._render();
+  }
+
+  _closeMenu() {
+    const d = this.shadowRoot && this.shadowRoot.querySelector("dialog");
+    this._menu = null;
+    this._menuError = null;
+    this._armed = false;
+    if (d && d.open && d.close) d.close();
+    this._dirty = true;
+    this._render();
+  }
+
+  _menuSpool() {
+    return this._menu && this._spools ? this._spools.get(this._menu) : null;
+  }
+
+  _inputValue(selector) {
+    const el = this.shadowRoot && this.shadowRoot.querySelector(selector);
+    return el && typeof el.value === "string" ? el.value : "";
+  }
+
+  /** Every location a spool can be moved to. */
+  _locations() {
+    const c = this._cfg, seen = new Map();
+    const add = (l) => { if (l && !seen.has(ssFold(l))) seen.set(ssFold(l), l); };
+    c.location_order.forEach(add);
+    (this._all || []).forEach((s) => add(s.location));
+    c.dimmed_locations.forEach(add);
+    const coll = new Intl.Collator(ssLocale(this._hass), { numeric: true, sensitivity: "base" });
+    const order = new Map(c.location_order.map((l, i) => [ssFold(l), i]));
+    return [...seen.values()].sort((a, b) => {
+      const ia = order.has(ssFold(a)) ? order.get(ssFold(a)) : Infinity;
+      const ib = order.has(ssFold(b)) ? order.get(ssFold(b)) : Infinity;
+      return ia - ib || coll.compare(a, b);
+    });
+  }
+
+  async _patch(sp, data) {
+    if (!sp || sp.id === null) return false;
+    try {
+      await this._hass.callService("spoolman", "patch_spool", { id: Number(sp.id), ...data });
+    } catch (e) {
+      this._menuError = `${SS_T[ssLang(this._hass)].failed}: ${(e && e.message) || e}`;
+      if (this._menu) this._render();
+      return false;
+    }
+    if (this._menu) this._closeMenu();
+    return true;
+  }
+
+  _move(sp, location) {
+    const loc = String(location || "").trim();
+    if (!sp || !loc || ssFold(loc) === ssFold(sp.location)) return Promise.resolve(false);
+    const data = { location: loc };
+    const dryer = this._cfg.dryer;
+    // Entering the dryer stamps its start in the extra field, keeping the others.
+    if (dryer && dryer.since_field && ssFold(loc) === ssFold(dryer.location)) {
+      data.extra = { ...sp.extra, [dryer.since_field]: new Date(Date.now()).toISOString() };
+    }
+    return this._patch(sp, data);
+  }
+
+  _saveWeight(sp, value) {
+    const n = ssNum(value);
+    if (!sp || n === null || n < 0) return Promise.resolve(false);
+    return this._patch(sp, { remaining_weight: Math.round(n * 10) / 10 });
+  }
+
+  /** First press arms the button, the second archives. */
+  _archive(sp, el) {
+    if (!this._armed) {
+      this._armed = true;
+      if (el) {
+        el.textContent = SS_T[ssLang(this._hass)].confirm;
+        if (el.classList) el.classList.add("danger");
+      }
+      return Promise.resolve(false);
+    }
+    this._armed = false;
+    return this._patch(sp, { archived: true });
+  }
+
+  _dryerHtml(spools, fmt, t) {
+    const dryer = this._cfg.dryer;
+    if (!dryer) return "";
+    const temp = ssReading(this._hass, dryer.temperature_entity, 0);
+    const hum = ssReading(this._hass, dryer.humidity_entity, 0);
+    const screen = [temp && temp.text, hum && hum.text].filter(Boolean).join(" · ");
+    const warm = temp && temp.value > SS_WARM;
+    const since = (sp) => {
+      if (!dryer.since_field) return "";
+      const raw = sp.extra[dryer.since_field];
+      const at = raw ? Date.parse(String(raw).replace(/^"|"$/g, "")) : NaN;
+      return Number.isFinite(at) ? t.since(ssDuration(Date.now() - at, this._hass)) : "";
+    };
+    const free = Math.max(dryer.capacity ? dryer.capacity - spools.length : (spools.length ? 0 : 1), 0);
+    const slot = `<div class="slot" role="button" tabindex="0" data-action="dryer-pick" title="${ssEsc(t.put_in_dryer)}">`
+      + `<svg viewBox="-50 -50 100 100" aria-hidden="true"><circle r="40"/></svg><div>${ssEsc(t.free)}</div></div>`;
+    return `<div class="dryer${warm ? " warm" : ""}"><div class="dbox">`
+      + `<div class="dlid"><span class="dname">${ssEsc(dryer.name || dryer.location)}</span>`
+      + (screen ? `<span class="screen">${ssEsc(screen)}</span>` : "")
+      + `</div><div class="grid">`
+      + spools.map((sp) => this._tile(sp, false, fmt, t, since(sp))).join("")
+      + slot.repeat(free)
+      + `</div></div></div>`;
+  }
+
+  _menuHtml(fmt, t) {
+    if (!this._menu) return "";
+    const c = this._cfg;
+    const err = this._menuError ? `<div class="err">${ssEsc(this._menuError)}</div>` : "";
+    const close = `<button class="btn x" data-action="close" aria-label="${ssEsc(t.close)}">✕</button>`;
+    let inner;
+    if (this._menu === "@dryer") {
+      const candidates = (this._all || []).filter((s) => !s.archived
+        && ssFold(s.location) !== ssFold(c.dryer && c.dryer.location)
+        && !c.dimmed_locations.some((l) => ssFold(l) === ssFold(s.location)));
+      inner = `<div class="shead2"><div class="name">${ssEsc(t.put_in_dryer)}</div>${close}</div>`
+        + (candidates.length
+          ? `<div class="pick">${candidates.map((s) => `<button class="btn" data-action="dry" data-value="${ssEsc(s.entity)}">`
+            + `<span class="dot" style="background:${(s.colors[0] || { hex: "#9E9E9E" }).hex}"></span>`
+            + `${ssEsc([s.name, s.material].filter(Boolean).join(" · "))}${s.remaining !== null ? ` · ${ssEsc(fmt.grams(s.remaining))}` : ""}</button>`).join("")}</div>`
+          : `<div class="since">${ssEsc(t.nothing_to_dry)}</div>`);
+    } else {
+      const sp = this._menuSpool();
+      if (!sp) return "";
+      const meta = [sp.vendor, sp.material].filter(Boolean).join(" · ");
+      const head = `<div class="shead2">${ssSpoolSvg(sp)}<div><div class="name">${ssEsc(sp.name)}</div>`
+        + (meta ? `<div class="meta">${ssEsc(meta)}</div>` : "")
+        + `<div class="amount">${ssEsc(sp.location || t.no_location)}</div></div>${close}</div>`;
+      const links = `<div class="links">`
+        + (c.spoolman_url && sp.id !== null ? `<button class="btn" data-action="spoolman">${ssEsc(t.open_spoolman)}</button>` : "")
+        + `<button class="btn" data-action="more-info">${ssEsc(t.details)}</button></div>`;
+      if (sp.id === null) {
+        inner = head + `<div class="since">${ssEsc(t.no_id)}</div>` + links;
+      } else {
+        const dryLoc = c.dryer && c.dryer.location;
+        const locs = this._locations().filter((l) => ssFold(l) !== ssFold(sp.location) && ssFold(l) !== ssFold(dryLoc));
+        const dryBtn = dryLoc && ssFold(dryLoc) !== ssFold(sp.location)
+          ? `<button class="btn dry" data-action="move" data-value="${ssEsc(dryLoc)}">${ssEsc(c.dryer.name || dryLoc)}</button>` : "";
+        inner = head
+          + `<div><div class="lbl">${ssEsc(t.move_to)}</div><div class="locs">${dryBtn}`
+          + locs.map((l) => `<button class="btn" data-action="move" data-value="${ssEsc(l)}">${ssEsc(l)}</button>`).join("")
+          + `</div><div class="row" style="margin-top:6px"><input class="newloc" type="text" placeholder="${ssEsc(t.other_location)}" data-action="move-input">`
+          + `<button class="btn" data-action="move-input">${ssEsc(t.move)}</button></div></div>`
+          + `<div><div class="lbl">${ssEsc(t.weight_left)} (g)</div><div class="row">`
+          + `<input class="weight" type="number" min="0" step="1" inputmode="decimal" value="${sp.remaining === null ? "" : Math.round(sp.remaining)}" data-action="save-weight">`
+          + `<button class="btn primary" data-action="save-weight">${ssEsc(t.save)}</button></div></div>`
+          + (sp.archived
+            ? `<button class="btn" data-action="unarchive">${ssEsc(t.unarchive)}</button>`
+            : `<button class="btn" data-action="archive">${ssEsc(t.archive)}</button>`)
+          + links;
+      }
+    }
+    return `<dialog data-action="close"><div class="sheet" data-action="none">${err}${inner}</div></dialog>`;
+  }
+
   getCardSize() {
     if (!this._hass || !this._cfg) return 3;
     const sections = this._model(this._spoolsAll());
     const per = this._cfg.compact ? 6 : 4;
-    const rows = sections.reduce((n, s) => n + 0.5 + Math.ceil(s.spools.length / per) * (this._cfg.compact ? 2 : 3), 1);
+    const rows = (this._cfg.dryer ? 3.5 : 0) + sections.reduce((n, s) => n + 0.5 + Math.ceil(s.spools.length / per) * (this._cfg.compact ? 2 : 3), 1);
     return Math.max(2, Math.ceil(rows));
   }
 
@@ -687,6 +1018,22 @@ function ssNormConfig(c) {
       .filter((e) => typeof e === "string" && e.trim())
       .map((e) => e.trim()),
     compact: c.compact === true,
+    tap_action: SS_TAPS.includes(c.tap_action) ? c.tap_action : "menu",
+    dryer: ssNormDryer(c.dryer),
+  };
+}
+
+function ssNormDryer(d) {
+  if (!d || typeof d !== "object" || !ssOk(d.location)) return null;
+  const str = (v) => (ssOk(v) ? String(v).trim() : "");
+  const cap = ssNum(d.capacity);
+  return {
+    location: String(d.location).trim(),
+    name: str(d.name),
+    temperature_entity: str(d.temperature_entity),
+    humidity_entity: str(d.humidity_entity),
+    capacity: cap !== null && cap >= 1 ? Math.min(12, Math.round(cap)) : 0,
+    since_field: str(d.since_field),
   };
 }
 
@@ -726,6 +1073,7 @@ class SpoolShelfCardEditor extends HTMLElement {
     const states = this._hass.states;
     const c = ssNormConfig(this._config);
     const locs = new Set([...c.location_order, ...c.dimmed_locations]);
+    if (c.dryer) locs.add(c.dryer.location);
     for (const e of Object.keys(states)) {
       if (!SS_SPOOL_RE.test(e)) continue;
       const sp = ssReadSpool(this._hass, e);
@@ -752,6 +1100,12 @@ class SpoolShelfCardEditor extends HTMLElement {
       sort: c.sort,
       group_by: c.group_by,
       show_filters: c.show_filters,
+      tap_action: c.tap_action,
+      dryer: c.dryer ? {
+        location: c.dryer.location, name: c.dryer.name,
+        temperature_entity: c.dryer.temperature_entity, humidity_entity: c.dryer.humidity_entity,
+        capacity: c.dryer.capacity || undefined, since_field: c.dryer.since_field,
+      } : {},
       compact: c.compact,
       show_archived: c.show_archived,
       spoolman_url: c.spoolman_url,
@@ -773,6 +1127,15 @@ class SpoolShelfCardEditor extends HTMLElement {
       { name: "compact", label: t.e_compact, selector: { boolean: {} } },
       { name: "show_archived", label: t.e_archived, selector: { boolean: {} } },
       { name: "spoolman_url", label: t.e_url, selector: { text: { type: "url" } } },
+      { name: "tap_action", label: t.e_tap, selector: { select: { mode: "dropdown", options: SS_TAPS.map((a) => ({ value: a, label: t["tap_" + a] })) } } },
+      { type: "expandable", name: "dryer", title: t.e_dryer, schema: [
+        { name: "location", label: t.e_dryer_location, selector: { select: { custom_value: true, options: locations } } },
+        { name: "name", label: t.e_dryer_name, selector: { text: {} } },
+        { name: "temperature_entity", label: t.e_dryer_temp, selector: { entity: { filter: { domain: "sensor", device_class: "temperature" } } } },
+        { name: "humidity_entity", label: t.e_dryer_hum, selector: { entity: { filter: { domain: "sensor", device_class: "humidity" } } } },
+        { name: "capacity", label: t.e_dryer_cap, selector: { number: { mode: "box", min: 1, max: 12, step: 1 } } },
+        { name: "since_field", label: t.e_dryer_since, selector: { text: {} } },
+      ] },
       { name: "location_order", label: t.e_order, selector: { select: { multiple: true, reorder: true, options: locations } } },
       { name: "dimmed_locations", label: t.e_dimmed, selector: { select: { multiple: true, custom_value: true, options: locations } } },
       { name: "entities", label: t.e_entities, selector: { select: { multiple: true, reorder: true, options: this._spoolOptions() } } },
@@ -798,6 +1161,15 @@ class SpoolShelfCardEditor extends HTMLElement {
     put("location_order", order, order.length > 0);
     const dimmed = ssList(v.dimmed_locations);
     put("dimmed_locations", dimmed, ssStable(dimmed) !== ssStable(SS_DEFAULT_DIMMED));
+    put("tap_action", v.tap_action, SS_TAPS.includes(v.tap_action) && v.tap_action !== "menu");
+    const d = v.dryer || {};
+    const dry = {};
+    for (const k of ["location", "name", "temperature_entity", "humidity_entity", "since_field"]) {
+      if (typeof d[k] === "string" && d[k].trim()) dry[k] = d[k].trim();
+    }
+    const cap = ssNum(d.capacity);
+    if (cap !== null && cap >= 1) dry.capacity = Math.round(cap);
+    put("dryer", dry, !!dry.location);
     const ents = ssList(v.entities);
     put("entities", ents, ents.length > 0);
     if (ssStable(next) === ssStable(this._config)) return;

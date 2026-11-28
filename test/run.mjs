@@ -42,7 +42,14 @@ function hassOf(list, extra = {}, lang = 'en') {
   const states = {};
   for (const s of list) states[s.entity_id] = s;
   Object.assign(states, extra);
-  return { states, language: lang, locale: { language: lang } };
+  const calls = [];
+  return {
+    states, language: lang, locale: { language: lang }, calls,
+    callService: async (domain, service, data) => {
+      calls.push({ domain, service, data });
+      if (globalThis.__failNext) { globalThis.__failNext = false; throw new Error('boom'); }
+    },
+  };
 }
 
 function sensor(entity_id, state, attributes = {}) {
@@ -351,14 +358,164 @@ const norm = (s) => String(s).replace(/[  ]/g, ' ');
   const h = hassOf([spool(7)]);
   let opened = null;
   globalThis.open = (url) => { opened = url; };
-  const c = card({ spoolman_url: 'http://192.168.0.250:7912/' }, h);
+  const c = card({ spoolman_url: 'http://192.168.0.250:7912/', tap_action: 'spoolman' }, h);
   const tile = { getAttribute: (k) => ({ 'data-action': 'open', 'data-value': 'sensor.spoolman_spool_7' }[k]) };
   c._onActivate({ composedPath: () => [{}, tile] });
   check('click opens the spool in Spoolman', opened, 'http://192.168.0.250:7912/spool/show/7');
-  const d = card({}, h);
+  const d = card({ tap_action: 'spoolman' }, h);
   d._onActivate({ composedPath: () => [tile] });
   const ev = d.events.find((e) => e.type === 'hass-more-info');
   check('without URL, click opens more-info', ev && ev.detail && ev.detail.entityId, 'sensor.spoolman_spool_7');
+  const m = card({ spoolman_url: 'http://x:7912', tap_action: 'more-info' }, h);
+  m._onActivate({ composedPath: () => [tile] });
+  check('tap_action more-info ignores the URL', !!m.events.find((e) => e.type === 'hass-more-info'), true);
+  const menu = card({}, h);
+  menu._onActivate({ composedPath: () => [tile] });
+  check('by default a tap opens the menu', menu._menu, 'sensor.spoolman_spool_7');
+  contains('the menu is drawn', html(menu), '<dialog');
+}
+
+// ── Menu: move, weight, archive ──────────────────────────────────────────────
+
+const act = (c, action, value = '') => c._onActivate({
+  type: 'click', composedPath: () => [{ getAttribute: (k) => ({ 'data-action': action, 'data-value': value }[k]) }],
+});
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+{
+  const h = hassOf([spool(7, { location: 'Atelier', left: 640 }), spool(8, { location: 'Garage' }), spool(9, { location: 'En commande' })]);
+  const c = card({ location_order: ['Garage'] }, h);
+  c._openMenu('sensor.spoolman_spool_7');
+  const out = html(c);
+  contains('menu offers the other locations', out, 'data-action="move" data-value="Garage"');
+  contains('including dimmed ones', out, 'data-value="En commande"');
+  check('but not the current one', out.includes('data-action="move" data-value="Atelier"'), false);
+  contains('weight prefilled', out, 'class="weight" type="number" min="0" step="1" inputmode="decimal" value="640"');
+  // An entity update while the menu is open must not wipe what is typed.
+  c.hass = { ...h, states: { ...h.states, 'sensor.spoolman_spool_8': spool(8, { location: 'Garage', left: 10 }) } };
+  check('no render while the menu is open', html(c) === out, true);
+  act(c, 'move', 'Garage');
+  await settle();
+  const call = h.calls[0];
+  check('move calls spoolman.patch_spool', call && `${call.domain}.${call.service}`, 'spoolman.patch_spool');
+  check('with the numeric id and the location', call && JSON.stringify(call.data), '{"id":7,"location":"Garage"}');
+  check('the menu closes after success', c._menu, null);
+  contains('and the pending update is drawn', norm(html(c)), '<b>10 g</b>');
+}
+
+{
+  const h = hassOf([spool(7, { left: 640 })]);
+  const c = card({}, h);
+  c._openMenu('sensor.spoolman_spool_7');
+  await c._saveWeight(c._menuSpool(), '512.34');
+  check('weight saved as remaining_weight', JSON.stringify(h.calls[0] && h.calls[0].data), '{"id":7,"remaining_weight":512.3}');
+  c._openMenu('sensor.spoolman_spool_7');
+  await c._saveWeight(c._menuSpool(), '-3');
+  await c._saveWeight(c._menuSpool(), '');
+  check('a negative or empty weight is not sent', h.calls.length, 1);
+  await c._move(c._menuSpool(), '  ');
+  await c._move(c._menuSpool(), 'atelier');
+  check('an empty or unchanged location is not sent', h.calls.length, 1);
+  await c._archive(c._menuSpool(), null);
+  check('the first archive press only arms', h.calls.length, 1);
+  await c._archive(c._menuSpool(), null);
+  check('the second archives', JSON.stringify(h.calls[1] && h.calls[1].data), '{"id":7,"archived":true}');
+  c._openMenu('sensor.spoolman_spool_7');
+  globalThis.__failNext = true;
+  await c._move(c._menuSpool(), 'Garage');
+  check('a refused change keeps the menu open', c._menu, 'sensor.spoolman_spool_7');
+  contains('and shows the error', html(c), 'Spoolman refused the change: boom');
+  act(c, 'close');
+  check('close button closes the menu', c._menu, null);
+}
+
+{
+  const s = spool(4, { drop: [] });
+  const h = hassOf([s]);
+  h.states['sensor.spoolman_spool_4'] = { ...s, entity_id: 'sensor.renamed_spool' };
+  const h2 = { ...h, states: { 'sensor.renamed_spool': { ...s, attributes: { ...s.attributes, id: undefined } } } };
+  const c = card({ entities: ['sensor.renamed_spool'] }, h2);
+  c._openMenu('sensor.renamed_spool');
+  contains('a spool without id can only be opened', html(c), 'no Spoolman ID');
+}
+
+{
+  const h = hassOf([spool(7, { left: 640 })]);
+  const c = card({}, h);
+  c._openMenu('sensor.spoolman_spool_7');
+  const input = { tagName: 'INPUT', getAttribute: (k) => ({ 'data-action': 'save-weight' }[k]) };
+  let prevented = false;
+  c._onKey({ key: ' ', preventDefault: () => { prevented = true; }, composedPath: () => [input] });
+  check('a space typed in a field stays a space', prevented, false);
+  c.shadowRoot.querySelector = (sel) => (sel === '.weight' ? { value: '300' } : null);
+  c._onActivate({ type: 'click', composedPath: () => [input] });
+  await settle();
+  check('a click in a field triggers nothing', h.calls.length, 0);
+  c._onKey({ key: 'Enter', preventDefault: () => {}, composedPath: () => [input] });
+  await settle();
+  check('Enter in the weight field saves it', h.calls[0] && h.calls[0].data.remaining_weight, 300);
+}
+
+// ── Dryer ────────────────────────────────────────────────────────────────────
+
+{
+  const h = hassOf([
+    spool(1, { name: 'In', location: 'Séchoir', left: 150, attrs: { extra_dried_at: '2026-11-28T09:00:00Z', extra_lot: 'A1' } }),
+    spool(2, { name: 'Out', location: 'Atelier' }),
+    spool(3, { name: 'Ordered', location: 'En commande' }),
+  ], {
+    ...sensor('sensor.dryer_t', '45.4', { unit_of_measurement: '°C' }),
+    ...sensor('sensor.dryer_h', '18', { unit_of_measurement: '%' }),
+  });
+  Date.now = () => new Date('2026-11-28T12:30:00Z').getTime();
+  const cfg = { dryer: { location: 'Séchoir', name: 'Sunlu S2', temperature_entity: 'sensor.dryer_t', humidity_entity: 'sensor.dryer_h', capacity: 2, since_field: 'dried_at' } };
+  const c = card(cfg, h);
+  const out = norm(html(c));
+  check('the dryer comes before the sections', out.indexOf('class="dryer') < out.indexOf('class="section'), true);
+  contains('dryer named', out, 'class="dname">Sunlu S2<');
+  contains('temperature and humidity on its screen', out, 'class="screen">45 °C · 18 %<');
+  contains('shown as heating above 30 °C', out, 'class="dryer warm"');
+  const dry = out.slice(out.indexOf('class="dryer'), out.indexOf('class="section'));
+  contains('its spool is inside', dry, '>In<');
+  check('one free slot left of two', count(dry, 'data-action="dryer-pick"'), 1);
+  contains('drying time from the extra field', dry, 'for 3 hr');
+  check('the dryer spool is not repeated below', count(out, '>In<'), 1);
+  contains('it counts in the stock', out, '2 spools');
+  contains('and in the low stock alert', out, '1 below 200 g');
+  const cool = norm(html(card(cfg, { ...h, states: { ...h.states, ...sensor('sensor.dryer_t', '22', { unit_of_measurement: '°C' }) } })));
+  check('not heating at room temperature', cool.includes('dryer warm'), false);
+
+  c._openMenu('sensor.spoolman_spool_2');
+  contains('the dryer is offered first', html(c), 'class="btn dry" data-action="move" data-value="Séchoir">Sunlu S2<');
+  await c._move(c._menuSpool(), 'Séchoir');
+  const data = h.calls[0] && h.calls[0].data;
+  check('entering the dryer stamps the start', data && data.extra && data.extra.dried_at, '2026-11-28T12:30:00.000Z');
+  check('and keeps the other extra fields', data && data.extra && Object.keys(data.extra).join(','), 'dried_at');
+  c._openMenu('sensor.spoolman_spool_1');
+  await c._move(c._menuSpool(), 'Atelier');
+  check('leaving the dryer does not touch the extra fields', JSON.stringify(h.calls[1] && h.calls[1].data), '{"id":1,"location":"Atelier"}');
+
+  act(c, 'dryer-pick');
+  const pick = html(c);
+  contains('a free slot lists the spools to dry', pick, 'data-action="dry" data-value="sensor.spoolman_spool_2"');
+  check('without the ones on order', pick.includes('data-action="dry" data-value="sensor.spoolman_spool_3"'), false);
+  check('nor the one already inside', pick.includes('data-action="dry" data-value="sensor.spoolman_spool_1"'), false);
+  act(c, 'dry', 'sensor.spoolman_spool_2');
+  await settle();
+  check('picking one moves it to the dryer', h.calls[2] && h.calls[2].data.location, 'Séchoir');
+}
+
+{
+  const s1 = spool(1, { location: 'Séchoir', attrs: { extra_dried_at: 'x', extra_lot: 'A1' } });
+  const h = hassOf([s1, spool(2, { location: 'Atelier', attrs: { extra_lot: 'B7' } })]);
+  const c = card({ dryer: { location: 'Séchoir', since_field: 'dried_at' } }, h);
+  c._openMenu('sensor.spoolman_spool_2');
+  await c._move(c._menuSpool(), 'Séchoir');
+  check('other extra fields are sent back unchanged', h.calls[0] && h.calls[0].data.extra.lot, 'B7');
+  const empty = norm(html(card({ dryer: { location: 'Box' } }, hassOf([spool(1)]))));
+  check('an empty dryer without capacity shows one free slot', count(empty, 'data-action="dryer-pick"'), 1);
+  check('no screen without sensors', empty.includes('class="screen"'), false);
+  check('a dryer without location is ignored', html(card({ dryer: { name: 'x' } }, hassOf([spool(1)]))).includes('class="dryer'), false);
 }
 
 // ── Layout ───────────────────────────────────────────────────────────────────
@@ -405,7 +562,7 @@ function editor(cfg, hass) {
   check('editor shows the default threshold', data.low_threshold, 200);
   check('editor shows the default dimmed location', data.dimmed_locations.join(','), 'En commande');
   const names = e._form.schema.map((s) => s.name).join(',');
-  check('editor covers every option', names, 'title,low_threshold,sort,group_by,show_filters,compact,show_archived,spoolman_url,location_order,dimmed_locations,entities');
+  check('editor covers every option', names, 'title,low_threshold,sort,group_by,show_filters,compact,show_archived,spoolman_url,tap_action,dryer,location_order,dimmed_locations,entities');
   const locs = e._form.schema.find((s) => s.name === 'location_order').selector.select.options.map((o) => o.value).join(',');
   check('editor offers the known locations', locs, 'Atelier,En commande');
 
@@ -421,10 +578,15 @@ function editor(cfg, hass) {
   const grouped = fire({ ...data, group_by: 'color', show_filters: true });
   check('group_by written', grouped && grouped.group_by, 'color');
   check('show_filters written', grouped && grouped.show_filters, true);
+  const dried = fire({ ...data, tap_action: 'spoolman', dryer: { location: ' Séchoir ', name: '', capacity: '2', temperature_entity: 'sensor.t' } });
+  check('tap_action written', dried && dried.tap_action, 'spoolman');
+  check('dryer written without empty fields', dried && JSON.stringify(dried.dryer), '{"location":"Séchoir","temperature_entity":"sensor.t","capacity":2}');
+  const nodry = fire({ ...data, dryer: { name: 'Sunlu' } });
+  check('a dryer without location is dropped', nodry && 'dryer' in nodry, false);
   check('defaults left out', cfg && ('dimmed_locations' in cfg || 'show_archived' in cfg), false);
   const cleared = fire({ ...data, title: 'Stock', low_threshold: 150, sort: 'remaining', compact: true, spoolman_url: 'http://x:7912', dimmed_locations: [] });
   check('an emptied dimmed list is kept as []', cleared && Array.isArray(cleared.dimmed_locations) && cleared.dimmed_locations.length, 0);
-  const back = fire({ ...data, group_by: 'location', show_filters: false, low_threshold: 200, sort: 'name', compact: false, title: '', spoolman_url: '', dimmed_locations: ['En commande'] });
+  const back = fire({ ...data, tap_action: 'menu', dryer: {}, group_by: 'location', show_filters: false, low_threshold: 200, sort: 'name', compact: false, title: '', spoolman_url: '', dimmed_locations: ['En commande'] });
   check('back to defaults removes the keys', back && Object.keys(back).join(','), 'type');
 }
 
