@@ -25,7 +25,10 @@ console.info(
 );
 
 const SS_SPOOL_RE = /^sensor\.spoolman_spool_(\d+)$/;
-const SS_SORTS = ["name", "remaining", "material"];
+const SS_SORTS = ["name", "remaining", "material", "color"];
+const SS_GROUPS = ["location", "material", "color", "vendor"];
+// Colour families, in display order.
+const SS_FAMILIES = ["white", "grey", "black", "red", "pink", "orange", "brown", "yellow", "green", "blue", "purple", "multi", "none"];
 const SS_DEFAULT_DIMMED = ["En commande"];
 const SS_DEFAULT_LOW = 200;
 // Sibling entities read as fallbacks. A change on any of them re-renders.
@@ -45,10 +48,25 @@ const SS_T = {
     empty: "No Spoolman spool found. Install the Spoolman integration and add spools in Spoolman.",
     e_title: "Title",
     e_low: "Low stock threshold",
-    e_sort: "Sort within a location",
+    e_sort: "Sort within a group",
     sort_name: "Name",
     sort_remaining: "Remaining (least first)",
     sort_material: "Material",
+    sort_color: "Colour",
+    e_group: "Group by",
+    group_location: "Location",
+    group_material: "Material",
+    group_color: "Colour",
+    group_vendor: "Vendor",
+    e_filters: "Material filter buttons",
+    all: "All",
+    no_material: "No material",
+    no_vendor: "No vendor",
+    families: {
+      white: "White and beige", grey: "Grey", black: "Black", red: "Red", pink: "Pink",
+      orange: "Orange", brown: "Brown and wood", yellow: "Yellow", green: "Green",
+      blue: "Blue", purple: "Purple", multi: "Multi-colour", none: "No colour",
+    },
     e_compact: "Compact tiles",
     e_archived: "Show archived spools",
     e_url: "Spoolman URL (a click opens the spool in Spoolman)",
@@ -65,10 +83,25 @@ const SS_T = {
     empty: "Aucune bobine Spoolman trouvée. Installez l'intégration Spoolman et ajoutez des bobines dans Spoolman.",
     e_title: "Titre",
     e_low: "Seuil de stock bas",
-    e_sort: "Tri dans un emplacement",
+    e_sort: "Tri dans un groupe",
     sort_name: "Nom",
     sort_remaining: "Restant (le plus bas d'abord)",
     sort_material: "Matière",
+    sort_color: "Couleur",
+    e_group: "Grouper par",
+    group_location: "Emplacement",
+    group_material: "Matière",
+    group_color: "Couleur",
+    group_vendor: "Fabricant",
+    e_filters: "Boutons de filtre par matière",
+    all: "Toutes",
+    no_material: "Matière inconnue",
+    no_vendor: "Fabricant inconnu",
+    families: {
+      white: "Blancs et beiges", grey: "Gris", black: "Noirs", red: "Rouges", pink: "Roses",
+      orange: "Oranges", brown: "Marrons et bois", yellow: "Jaunes", green: "Verts",
+      blue: "Bleus", purple: "Violets", multi: "Multicolores", none: "Sans couleur",
+    },
     e_compact: "Tuiles compactes",
     e_archived: "Afficher les bobines archivées",
     e_url: "URL de Spoolman (un clic ouvre la bobine dans Spoolman)",
@@ -131,6 +164,37 @@ function ssLuminance(hex) {
   const ch = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
     .map((c) => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)));
   return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+}
+
+/** Hue (0-360), saturation and lightness (0-1) of "#RRGGBB". */
+function ssHsl(hex) {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2, d = max - min;
+  if (d === 0) return [0, 0, l];
+  const s = d / (1 - Math.abs(2 * l - 1));
+  let h;
+  if (max === r) h = ((g - b) / d) % 6;
+  else if (max === g) h = (b - r) / d + 2;
+  else h = (r - g) / d + 4;
+  return [(h * 60 + 360) % 360, s, l];
+}
+
+/** The colour family a filament is grouped under. */
+function ssFamily(colors) {
+  if (!colors.length) return "none";
+  if (colors.length > 1) return "multi";
+  const [h, s, l] = ssHsl(colors[0].hex);
+  if (l > 0.75 && s < 0.5) return "white";
+  if (l < 0.14) return "black";
+  if (s < 0.15) return "grey";
+  if ((h < 50 || h >= 345) && s < 0.45 && l < 0.6) return "brown";
+  if (h < 15 || h >= 345) return "red";
+  if (h < 45) return l < 0.4 ? "brown" : "orange";
+  if (h < 70) return "yellow";
+  if (h < 170) return "green";
+  if (h < 255) return "blue";
+  if (h < 290) return "purple";
+  return "pink";
 }
 
 /** The colours of a filament: the multi-colour list when there is one. */
@@ -204,7 +268,9 @@ function ssReadSpool(hass, entityId) {
   }
   const archived = a.archived === true || String(a.archived).toLowerCase() === "true";
 
-  return { entity: entityId, id, name, material, vendor, colors, direction, initial, remaining, pct, location, archived };
+  const family = ssFamily(colors);
+  const hsl = colors.length ? ssHsl(colors[0].hex) : [999, 0, 0];
+  return { entity: entityId, id, name, material, vendor, colors, direction, family, hsl, initial, remaining, pct, location, archived };
 }
 
 function ssFmt(hass) {
@@ -309,6 +375,11 @@ ha-card { padding: 14px 14px 12px; }
 .title { font-size: var(--ha-card-header-font-size, 1.25rem); font-weight: 500; color: var(--primary-text-color); }
 .sum { font-size: .85rem; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
 .alert { font-size: .8rem; font-weight: 500; color: var(--error-color); border: 1px solid var(--error-color); border-radius: 999px; padding: 0 8px; }
+.filters { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 2px 8px; }
+.chip { font: inherit; font-size: .78rem; cursor: pointer; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--divider-color); background: none; color: var(--primary-text-color); }
+.chip span { color: var(--secondary-text-color); }
+.chip.on { background: var(--primary-color); border-color: var(--primary-color); color: var(--text-primary-color, #fff); }
+.chip.on span { color: inherit; opacity: .8; }
 .section { padding: 8px 0 4px; border-top: 1px solid var(--divider-color); }
 .head + .section { border-top: none; }
 .section.dim { border: 1px dashed var(--divider-color); border-radius: 12px; padding: 8px 8px 4px; margin-top: 10px; opacity: .6; }
@@ -352,9 +423,7 @@ class SpoolShelfCard extends HTMLElement {
     if (!this.shadowRoot) {
       this.attachShadow({ mode: "open" });
       this.shadowRoot.addEventListener("click", (ev) => this._onActivate(ev));
-      this.shadowRoot.addEventListener("keydown", (ev) => {
-        if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); this._onActivate(ev); }
-      });
+      this.shadowRoot.addEventListener("keydown", (ev) => this._onKey(ev));
     }
     this._dirty = true;
     if (this._hass) this._render();
@@ -404,40 +473,60 @@ class SpoolShelfCard extends HTMLElement {
     this._dirty = false;
   }
 
-  /** Sections in display order, each with its spools sorted. */
-  _model() {
-    const hass = this._hass, c = this._cfg, lang = ssLang(hass);
-    const spools = this._mains(hass)
+  /** All spools shown, before the material filter. */
+  _spoolsAll() {
+    const hass = this._hass, c = this._cfg;
+    return this._mains(hass)
       .map((e) => ssReadSpool(hass, e))
       .filter(Boolean)
       .filter((s) => c.show_archived || !s.archived);
+  }
+
+  /**
+   * Sections in display order, each with its spools sorted. Spools in a dimmed
+   * location stay under that location, at the end, whatever the grouping.
+   */
+  _model(spools) {
+    const hass = this._hass, c = this._cfg, t = SS_T[ssLang(hass)];
     const coll = new Intl.Collator(ssLocale(hass), { numeric: true, sensitivity: "base" });
     const byName = (a, b) => coll.compare(a.name, b.name);
+    const byColor = (a, b) => (SS_FAMILIES.indexOf(a.family) - SS_FAMILIES.indexOf(b.family))
+      || (a.hsl[0] - b.hsl[0]) || (b.hsl[2] - a.hsl[2]);
     const sorters = {
       name: byName,
       remaining: (a, b) => ((a.remaining ?? Infinity) - (b.remaining ?? Infinity)) || byName(a, b),
       material: (a, b) => coll.compare(a.material || "", b.material || "") || byName(a, b),
+      color: (a, b) => byColor(a, b) || byName(a, b),
     };
     const dimIndex = new Map(c.dimmed_locations.map((l, i) => [ssFold(l), i]));
     const orderIndex = new Map(c.location_order.map((l, i) => [ssFold(l), i]));
+    const keyOf = {
+      location: (s) => [ssFold(s.location), s.location || t.no_location],
+      material: (s) => [ssFold(s.material), s.material || t.no_material],
+      vendor: (s) => [ssFold(s.vendor), s.vendor || t.no_vendor],
+      color: (s) => [s.family, t.families[s.family]],
+    };
     const groups = new Map();
     for (const s of spools) {
-      const key = ssFold(s.location);
-      if (!groups.has(key)) groups.set(key, { key, label: s.location || SS_T[lang].no_location, spools: [] });
+      const dim = dimIndex.has(ssFold(s.location));
+      const [k, label] = dim ? keyOf.location(s) : keyOf[c.group_by](s);
+      const key = (dim ? "dim:" : "") + k;
+      if (!groups.has(key)) groups.set(key, { key: k, label, dim, spools: [] });
       groups.get(key).spools.push(s);
     }
     const sections = [...groups.values()];
-    for (const sec of sections) {
-      sec.dim = dimIndex.has(sec.key);
-      sec.spools.sort(sorters[c.sort]);
-    }
+    for (const sec of sections) sec.spools.sort(sorters[c.sort]);
+    const rank = (sec) => {
+      if (c.group_by === "color") return SS_FAMILIES.indexOf(sec.key);
+      if (c.group_by === "location" && orderIndex.has(sec.key)) return orderIndex.get(sec.key) - 1e6;
+      return 0;
+    };
     sections.sort((a, b) => {
       if (a.dim !== b.dim) return a.dim ? 1 : -1;
       if (a.dim) return dimIndex.get(a.key) - dimIndex.get(b.key);
-      const ia = orderIndex.has(a.key) ? orderIndex.get(a.key) : Infinity;
-      const ib = orderIndex.has(b.key) ? orderIndex.get(b.key) : Infinity;
-      if (ia !== ib) return ia - ib;
-      if (!a.key !== !b.key) return a.key ? -1 : 1; // spools without location last
+      const ra = rank(a), rb = rank(b);
+      if (ra !== rb) return ra - rb;
+      if (!a.key !== !b.key) return a.key ? -1 : 1; // unknown last
       return coll.compare(a.label, b.label);
     });
     return sections;
@@ -450,7 +539,7 @@ class SpoolShelfCard extends HTMLElement {
     const pct = !dim && sp.pct !== null ? ssEsc(fmt.pct(sp.pct)) : "";
     const amount = [weight, pct].filter(Boolean).join(" · ");
     const label = [sp.vendor, sp.name, sp.material].filter(Boolean).join(" ");
-    return `<div class="spool${low ? " low" : ""}" role="button" tabindex="0" data-entity="${ssEsc(sp.entity)}" title="${ssEsc(label)}">`
+    return `<div class="spool${low ? " low" : ""}" role="button" tabindex="0" data-action="open" data-value="${ssEsc(sp.entity)}" title="${ssEsc(label)}">`
       + ssSpoolSvg(sp)
       + `<div class="name">${ssEsc(sp.name)}</div>`
       + (meta ? `<div class="meta">${ssEsc(meta)}</div>` : "")
@@ -462,7 +551,19 @@ class SpoolShelfCard extends HTMLElement {
   _render() {
     if (!this._hass || !this._cfg || !this.shadowRoot) return;
     const c = this._cfg, t = SS_T[ssLang(this._hass)], fmt = ssFmt(this._hass);
-    const sections = this._model();
+    const all = this._spoolsAll();
+    // Filter buttons list the materials of the spools in stock (not dimmed).
+    const dimSet = new Set(c.dimmed_locations.map(ssFold));
+    const materials = new Map();
+    for (const s of all) {
+      if (dimSet.has(ssFold(s.location)) || !s.material) continue;
+      const k = ssFold(s.material);
+      if (!materials.has(k)) materials.set(k, { label: s.material, n: 0 });
+      materials.get(k).n++;
+    }
+    if (this._filter && !materials.has(this._filter)) this._filter = null;
+    const shown = this._filter ? all.filter((s) => ssFold(s.material) === this._filter) : all;
+    const sections = this._model(shown);
     this._spools = new Map();
     let count = 0, total = 0, low = 0;
     for (const sec of sections) {
@@ -480,6 +581,14 @@ class SpoolShelfCard extends HTMLElement {
       + `<span class="sum">${ssEsc(t.spools(count))} · ${ssEsc(fmt.weight(total))}</span>`
       + (low ? `<span class="alert">${ssEsc(t.low(low, fmt.grams(c.low_threshold)))}</span>` : "")
       + `</div>`;
+    const coll = new Intl.Collator(ssLocale(this._hass), { numeric: true, sensitivity: "base" });
+    const chips = c.show_filters && materials.size > 1
+      ? `<div class="filters">`
+        + `<button class="chip${this._filter ? "" : " on"}" data-action="filter" data-value="">${ssEsc(t.all)}</button>`
+        + [...materials.entries()].sort((a, b) => coll.compare(a[1].label, b[1].label))
+          .map(([k, m]) => `<button class="chip${this._filter === k ? " on" : ""}" data-action="filter" data-value="${ssEsc(k)}">${ssEsc(m.label)} <span>${m.n}</span></button>`).join("")
+        + `</div>`
+      : "";
     const body = sections.length
       ? sections.map((sec) => {
         const w = sec.spools.reduce((n, s) => n + (s.remaining || 0), 0);
@@ -491,15 +600,41 @@ class SpoolShelfCard extends HTMLElement {
       }).join("")
       : `<div class="empty">${ssEsc(t.empty)}</div>`;
     this.shadowRoot.innerHTML = `<style>${SS_STYLE}</style>`
-      + `<ha-card class="${c.compact ? "compact" : ""}">${head}${body}</ha-card>`;
+      + `<ha-card class="${c.compact ? "compact" : ""}">${head}${chips}${body}</ha-card>`;
     this._remember(this._hass);
   }
 
-  _onActivate(ev) {
+  /** The innermost element of the event path carrying a data-action. */
+  _actionOf(ev) {
     const path = ev.composedPath ? ev.composedPath() : [];
-    const el = path.find((n) => n && n.classList && n.classList.contains("spool"));
+    return path.find((n) => n && n.getAttribute && n.getAttribute("data-action")) || null;
+  }
+
+  _onActivate(ev) {
+    const el = this._actionOf(ev);
     if (!el) return;
-    this._open(el.getAttribute("data-entity"));
+    const action = el.getAttribute("data-action");
+    const value = el.getAttribute("data-value") || "";
+    if (action === "open") this._tap(value);
+    else if (action === "filter") this._setFilter(value);
+  }
+
+  _onKey(ev) {
+    if (ev.key !== "Enter" && ev.key !== " ") return;
+    const el = this._actionOf(ev);
+    if (!el || (el.tagName && el.tagName.toUpperCase() === "BUTTON")) return; // buttons click by themselves
+    ev.preventDefault();
+    this._onActivate(ev);
+  }
+
+  _setFilter(value) {
+    this._filter = value && this._filter !== value ? value : null;
+    this._dirty = true;
+    this._render();
+  }
+
+  _tap(entityId) {
+    this._open(entityId);
   }
 
   /** The spool page in Spoolman when its URL is set, otherwise the more-info dialog. */
@@ -517,7 +652,7 @@ class SpoolShelfCard extends HTMLElement {
 
   getCardSize() {
     if (!this._hass || !this._cfg) return 3;
-    const sections = this._model();
+    const sections = this._model(this._spoolsAll());
     const per = this._cfg.compact ? 6 : 4;
     const rows = sections.reduce((n, s) => n + 0.5 + Math.ceil(s.spools.length / per) * (this._cfg.compact ? 2 : 3), 1);
     return Math.max(2, Math.ceil(rows));
@@ -543,6 +678,8 @@ function ssNormConfig(c) {
     dimmed_locations: c.dimmed_locations === undefined ? SS_DEFAULT_DIMMED.slice() : ssList(c.dimmed_locations),
     location_order: ssList(c.location_order),
     sort: SS_SORTS.includes(c.sort) ? c.sort : "name",
+    group_by: SS_GROUPS.includes(c.group_by) ? c.group_by : "location",
+    show_filters: c.show_filters === true,
     show_archived: c.show_archived === true,
     spoolman_url: ssOk(c.spoolman_url) ? String(c.spoolman_url).trim().replace(/\/+$/, "") : "",
     entities: (Array.isArray(c.entities) ? c.entities : [])
@@ -613,6 +750,8 @@ class SpoolShelfCardEditor extends HTMLElement {
       title: c.title === undefined ? "" : c.title,
       low_threshold: c.low_threshold,
       sort: c.sort,
+      group_by: c.group_by,
+      show_filters: c.show_filters,
       compact: c.compact,
       show_archived: c.show_archived,
       spoolman_url: c.spoolman_url,
@@ -627,7 +766,10 @@ class SpoolShelfCardEditor extends HTMLElement {
         { value: "name", label: t.sort_name },
         { value: "remaining", label: t.sort_remaining },
         { value: "material", label: t.sort_material },
+        { value: "color", label: t.sort_color },
       ] } } },
+      { name: "group_by", label: t.e_group, selector: { select: { mode: "dropdown", options: SS_GROUPS.map((g) => ({ value: g, label: t["group_" + g] })) } } },
+      { name: "show_filters", label: t.e_filters, selector: { boolean: {} } },
       { name: "compact", label: t.e_compact, selector: { boolean: {} } },
       { name: "show_archived", label: t.e_archived, selector: { boolean: {} } },
       { name: "spoolman_url", label: t.e_url, selector: { text: { type: "url" } } },
@@ -646,6 +788,8 @@ class SpoolShelfCardEditor extends HTMLElement {
     const low = ssNum(v.low_threshold);
     put("low_threshold", low, low !== null && low !== SS_DEFAULT_LOW);
     put("sort", v.sort, SS_SORTS.includes(v.sort) && v.sort !== "name");
+    put("group_by", v.group_by, SS_GROUPS.includes(v.group_by) && v.group_by !== "location");
+    put("show_filters", true, v.show_filters === true);
     put("compact", true, v.compact === true);
     put("show_archived", true, v.show_archived === true);
     const url = typeof v.spoolman_url === "string" ? v.spoolman_url.trim() : "";

@@ -220,6 +220,66 @@ const norm = (s) => String(s).replace(/[  ]/g, ' ');
   contains('with a tag', shown, 'class="tag">Archived<');
 }
 
+// ── Grouping, colour families, filters ───────────────────────────────────────
+
+{
+  const fam = (hex) => {
+    const c = card({ group_by: 'color' }, hassOf([spool(1, { hex })]));
+    const m = /class="loc">([^<]+)</.exec(html(c));
+    return m ? m[1] : '';
+  };
+  const cases = [
+    ['000000', 'Black'], ['080707', 'Black'], ['FFFFFF', 'White and beige'], ['F6F6F6', 'White and beige'],
+    ['E9E9E7', 'White and beige'], ['DCC7B2', 'White and beige'], ['969799', 'Grey'], ['4F4F4F', 'Grey'],
+    ['63666A', 'Grey'], ['EA140E', 'Red'], ['ED646B', 'Red'], ['FFD10E', 'Yellow'], ['FEF406', 'Yellow'],
+    ['2240AF', 'Blue'], ['4D9CE1', 'Blue'], ['02E601', 'Green'], ['6B7B3A', 'Green'],
+    ['B19870', 'Brown and wood'], ['5C4033', 'Brown and wood'], ['7B3F3A', 'Brown and wood'], ['A0764F', 'Brown and wood'],
+    ['FF8C00', 'Orange'], ['8E44AD', 'Purple'], ['FF69B4', 'Pink'],
+  ];
+  check('colour families', cases.filter(([h, f]) => fam(h) !== f).map(([h, f]) => `${h}:${fam(h)}≠${f}`).join(', '), '');
+  const multi = card({ group_by: 'color' }, hassOf([spool(1, { attrs: { filament_multi_color_hexes: 'FF0000,0000FF' } })]));
+  contains('multi-colour family', html(multi), '>Multi-colour<');
+}
+
+{
+  const h = hassOf([
+    spool(1, { name: 'r', material: 'PLA', vendor: 'Elegoo', hex: 'EA140E' }),
+    spool(2, { name: 'w', material: 'PETG', vendor: 'Creality', hex: 'FFFFFF' }),
+    spool(3, { name: 'k', material: 'PLA', vendor: 'eSun', hex: '000000' }),
+    spool(4, { name: 'o', material: 'PLA', vendor: 'Elegoo', hex: 'FEF406', location: 'En commande' }),
+    spool(5, { name: 'n', material: '', vendor: '', hex: '2240AF', drop: ['filament_material', 'filament_vendor_name'] }),
+  ]);
+  const secs = (cfg) => [...html(card(cfg, h)).matchAll(/class="loc">([^<]+)</g)].map((m) => m[1]).join(',');
+  check('group by material, unknown last, dimmed kept apart', secs({ group_by: 'material' }), 'PETG,PLA,No material,En commande');
+  check('group by vendor', secs({ group_by: 'vendor' }), 'Creality,Elegoo,eSun,No vendor,En commande');
+  check('group by colour, in family order', secs({ group_by: 'color' }), 'White and beige,Black,Red,Blue,En commande');
+  check('an unknown group_by falls back to location', secs({ group_by: 'size' }), 'Atelier,En commande');
+  const names = (cfg) => [...html(card(cfg, h)).matchAll(/class="name">([^<]+)</g)].map((m) => m[1]).join('');
+  check('sort by colour', names({ sort: 'color' }), 'wkrno');
+}
+
+{
+  const h = hassOf([
+    spool(1, { name: 'a', material: 'PLA' }), spool(2, { name: 'b', material: 'PETG' }),
+    spool(3, { name: 'c', material: 'PLA' }), spool(4, { name: 'd', material: 'ASA', location: 'En commande' }),
+  ]);
+  check('no filter buttons by default', html(card({}, h)).includes('class="filters"'), false);
+  const c = card({ show_filters: true }, h);
+  const out = html(c);
+  contains('filter buttons shown', out, 'class="filters"');
+  contains('a button per material with its count', out, 'data-value="pla">PLA <span>2</span>');
+  check('dimmed materials get no button', out.includes('data-value="asa"'), false);
+  c._onActivate({ composedPath: () => [{ getAttribute: (k) => ({ 'data-action': 'filter', 'data-value': 'petg' }[k]) }] });
+  const f = norm(html(c));
+  check('filtering keeps that material only', count(f, 'class="spool'), 1);
+  contains('the filtered material is highlighted', f, 'class="chip on" data-action="filter" data-value="petg"');
+  contains('the header follows the filter', f, '1 spool ·');
+  c._setFilter('petg');
+  check('the same button again clears the filter', count(html(c), 'class="spool'), 4);
+  const one = card({ show_filters: true }, hassOf([spool(1), spool(2)]));
+  check('no buttons for a single material', html(one).includes('class="filters"'), false);
+}
+
 // ── Drawing ──────────────────────────────────────────────────────────────────
 
 {
@@ -290,7 +350,7 @@ const norm = (s) => String(s).replace(/[  ]/g, ' ');
   let opened = null;
   globalThis.open = (url) => { opened = url; };
   const c = card({ spoolman_url: 'http://192.168.0.250:7912/' }, h);
-  const tile = { classList: { contains: (x) => x === 'spool' }, getAttribute: () => 'sensor.spoolman_spool_7' };
+  const tile = { getAttribute: (k) => ({ 'data-action': 'open', 'data-value': 'sensor.spoolman_spool_7' }[k]) };
   c._onActivate({ composedPath: () => [{}, tile] });
   check('click opens the spool in Spoolman', opened, 'http://192.168.0.250:7912/spool/show/7');
   const d = card({}, h);
@@ -343,7 +403,7 @@ function editor(cfg, hass) {
   check('editor shows the default threshold', data.low_threshold, 200);
   check('editor shows the default dimmed location', data.dimmed_locations.join(','), 'En commande');
   const names = e._form.schema.map((s) => s.name).join(',');
-  check('editor covers every option', names, 'title,low_threshold,sort,compact,show_archived,spoolman_url,location_order,dimmed_locations,entities');
+  check('editor covers every option', names, 'title,low_threshold,sort,group_by,show_filters,compact,show_archived,spoolman_url,location_order,dimmed_locations,entities');
   const locs = e._form.schema.find((s) => s.name === 'location_order').selector.select.options.map((o) => o.value).join(',');
   check('editor offers the known locations', locs, 'Atelier,En commande');
 
@@ -356,10 +416,13 @@ function editor(cfg, hass) {
   check('compact written', cfg && cfg.compact, true);
   check('url written', cfg && cfg.spoolman_url, 'http://x:7912');
   check('type kept', cfg && cfg.type, 'custom:ha-spool-shelf-card');
+  const grouped = fire({ ...data, group_by: 'color', show_filters: true });
+  check('group_by written', grouped && grouped.group_by, 'color');
+  check('show_filters written', grouped && grouped.show_filters, true);
   check('defaults left out', cfg && ('dimmed_locations' in cfg || 'show_archived' in cfg), false);
   const cleared = fire({ ...data, title: 'Stock', low_threshold: 150, sort: 'remaining', compact: true, spoolman_url: 'http://x:7912', dimmed_locations: [] });
   check('an emptied dimmed list is kept as []', cleared && Array.isArray(cleared.dimmed_locations) && cleared.dimmed_locations.length, 0);
-  const back = fire({ ...data, low_threshold: 200, sort: 'name', compact: false, title: '', spoolman_url: '', dimmed_locations: ['En commande'] });
+  const back = fire({ ...data, group_by: 'location', show_filters: false, low_threshold: 200, sort: 'name', compact: false, title: '', spoolman_url: '', dimmed_locations: ['En commande'] });
   check('back to defaults removes the keys', back && Object.keys(back).join(','), 'type');
 }
 
