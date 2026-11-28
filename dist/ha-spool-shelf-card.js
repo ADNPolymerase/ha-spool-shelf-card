@@ -98,6 +98,9 @@ const SS_T = {
       blue: "Blue", purple: "Purple", multi: "Multi-colour", none: "No colour",
     },
     e_compact: "Compact tiles",
+    e_view: "Spool drawing",
+    view_front: "Front",
+    view_three_quarter: "Three-quarter",
     e_archived: "Show archived spools",
     e_url: "Spoolman URL (a click opens the spool in Spoolman)",
     e_order: "Location order",
@@ -161,6 +164,9 @@ const SS_T = {
       blue: "Bleus", purple: "Violets", multi: "Multicolores", none: "Sans couleur",
     },
     e_compact: "Tuiles compactes",
+    e_view: "Dessin des bobines",
+    view_front: "De face",
+    view_three_quarter: "Vue 3/4",
     e_archived: "Afficher les bobines archivées",
     e_url: "URL de Spoolman (un clic ouvre la bobine dans Spoolman)",
     e_order: "Ordre des emplacements",
@@ -394,56 +400,99 @@ function ssBand(r0, r1, a0, span, color) {
   return `<path d="M${x0} ${y0}A${r} ${r} 0 ${span > 180 ? 1 : 0} 1 ${x1} ${y1}" ${paint}/>`;
 }
 
+const SS_VIEWS = ["front", "three_quarter"];
+const SS_K = 0.52;  // three-quarter view: flanges seen as ellipses this narrow
+const SS_DX = 15;  // and this far from the middle of the spool
+let ssUid = 0;
+
 /**
- * One spool, front view: flange rim and spokes, hub, and the filament wound
- * between hub and rim, as thick as what is left. Multi-colour filaments are
- * split in sectors (coaxial) or in concentric bands (longitudinal).
+ * One spool: flange rim and spokes, hub, and the filament wound between hub
+ * and rim, as thick as what is left. Multi-colour filaments are split in
+ * sectors (coaxial) or in concentric bands (longitudinal).
+ *
+ * "front" looks at the spool face on. "three_quarter" turns it: the back
+ * flange, the wound filament seen from the side, then the front flange,
+ * which is the front view squeezed horizontally.
  */
-function ssSpoolSvg(sp) {
+function ssSpoolSvg(sp, view) {
   const colors = sp.colors.length ? sp.colors : [{ hex: "#9E9E9E", alpha: 1 }];
   const pct = sp.pct === null ? 100 : sp.pct;
+  const rnd = (n) => Math.round(n * 100) / 100;
   let outer = SS_CORE + (SS_FULL - SS_CORE) * pct / 100;
   if (pct > 0 && outer - SS_CORE < 1.5) outer = SS_CORE + 1.5;
-  const parts = [];
+  const lums = colors.map((c) => ssLuminance(c.hex));
+  const needsEdge = lums.some((l) => l > 0.6) || lums.some((l) => l < 0.03);
+  const face = [];
   if (pct > 0) {
     if (colors.length > 1 && sp.direction === "longitudinal") {
       const step = (outer - SS_CORE) / colors.length;
-      colors.forEach((c, i) => parts.push(ssBand(SS_CORE + i * step, SS_CORE + (i + 1) * step, 0, 360, c)));
+      colors.forEach((c, i) => face.push(ssBand(SS_CORE + i * step, SS_CORE + (i + 1) * step, 0, 360, c)));
     } else if (colors.length > 1) {
       const span = 360 / colors.length;
-      colors.forEach((c, i) => parts.push(ssBand(SS_CORE, outer, i * span, span + 0.6, c)));
+      colors.forEach((c, i) => face.push(ssBand(SS_CORE, outer, i * span, span + 0.6, c)));
     } else {
-      parts.push(ssBand(SS_CORE, outer, 0, 360, colors[0]));
+      face.push(ssBand(SS_CORE, outer, 0, 360, colors[0]));
     }
     // Winding lines, so a full spool reads as wound filament and not a disc.
-    for (let r = SS_CORE + 3; r < outer - 0.8; r += 3) {
-      parts.push(`<circle r="${Math.round(r * 100) / 100}" class="wind"/>`);
-    }
+    for (let r = SS_CORE + 3; r < outer - 0.8; r += 3) face.push(`<circle r="${rnd(r)}" class="wind"/>`);
     // Shading gives the wound filament some volume, which also tells a white
     // spool apart from the empty well behind it.
-    parts.push(`<circle r="${Math.round(outer * 100) / 100}" fill="url(#ss-shade)"/>`);
+    face.push(`<circle r="${rnd(outer)}" fill="url(#ss-shade)"/>`);
     // Very light (white, natural) and very dark filaments get an outline, so
     // they stay visible on the empty spool in both themes.
-    const lums = colors.map((c) => ssLuminance(c.hex));
-    if (lums.some((l) => l > 0.6) || lums.some((l) => l < 0.03)) {
-      parts.push(`<circle r="${Math.round(outer * 100) / 100}" class="edge"/>`);
-    }
+    if (needsEdge) face.push(`<circle r="${rnd(outer)}" class="edge"/>`);
   }
   const spokes = [0, 90, 180, 270].map((d) => {
     const [x0, y0] = ssPolar(8, d);
     const [x1, y1] = ssPolar(43, d);
     return `<line x1="${x0}" y1="${y0}" x2="${x1}" y2="${y1}"/>`;
   }).join("");
-  return `<svg class="reel" viewBox="-50 -50 100 100" aria-hidden="true" focusable="false">`
-    + `<defs><radialGradient id="ss-shade" gradientUnits="userSpaceOnUse" cx="-12" cy="-14" r="58">`
+  const frame = `<g class="frame"><circle r="45.5" class="rim"/>${spokes}<circle r="${SS_CORE}" class="barrel"/></g><circle r="4" class="hole"/>`;
+  const defs = [`<radialGradient id="ss-shade" gradientUnits="userSpaceOnUse" cx="-12" cy="-14" r="58">`
     + `<stop offset="0" stop-color="#fff" stop-opacity=".22"/><stop offset=".45" stop-color="#fff" stop-opacity="0"/>`
     + `<stop offset=".75" stop-color="#000" stop-opacity=".06"/><stop offset="1" stop-color="#000" stop-opacity=".22"/>`
-    + `</radialGradient></defs>`
-    + `<circle r="45" class="well"/>`
-    + parts.join("")
-    + `<g class="frame"><circle r="45.5" class="rim"/>${spokes}<circle r="${SS_CORE}" class="barrel"/></g>`
-    + `<circle r="4" class="hole"/>`
-    + `</svg>`;
+    + `</radialGradient>`];
+
+  let body;
+  if (view === "three_quarter") {
+    const k = SS_K, dx = SS_DX;
+    // The wound filament seen from the side: a cylinder between the flanges.
+    const side = (r) => `M${-dx} ${rnd(-r)}L${dx} ${rnd(-r)}A${rnd(r * k)} ${rnd(r)} 0 0 1 ${dx} ${rnd(r)}`
+      + `L${-dx} ${rnd(r)}A${rnd(r * k)} ${rnd(r)} 0 0 1 ${-dx} ${rnd(-r)}Z`;
+    defs.push(`<linearGradient id="ss-side" x1="0" y1="0" x2="0" y2="1">`
+      + `<stop offset="0" stop-color="#fff" stop-opacity=".28"/><stop offset=".35" stop-color="#fff" stop-opacity="0"/>`
+      + `<stop offset=".7" stop-color="#000" stop-opacity=".08"/><stop offset="1" stop-color="#000" stop-opacity=".32"/>`
+      + `</linearGradient>`);
+    let cyl;
+    if (pct > 0) {
+      let fill;
+      if (colors.length > 1 && sp.direction !== "longitudinal") {
+        // Coaxial: the colours run side by side along the spool's width.
+        const id = `ss-c${++ssUid}`;
+        const step = 1 / colors.length;
+        defs.push(`<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="${-dx - outer * k}" y1="0" x2="${dx + outer * k}" y2="0">`
+          + colors.map((c, i) => `<stop offset="${rnd(i * step)}" stop-color="${c.hex}"/><stop offset="${rnd((i + 1) * step)}" stop-color="${c.hex}"/>`).join("")
+          + `</linearGradient>`);
+        fill = `url(#${id})`;
+      } else {
+        // One colour, or the outer band of a longitudinal filament.
+        fill = colors[colors.length - 1].hex;
+      }
+      const op = colors[colors.length - 1].alpha < 1 ? ` fill-opacity="${colors[colors.length - 1].alpha}"` : "";
+      cyl = `<path d="${side(outer)}" fill="${fill}"${op} class="side"/>`
+        + `<path d="${side(outer)}" fill="url(#ss-side)"/>`
+        + (needsEdge ? `<path d="${side(outer)}" class="edge"/>` : "");
+    } else {
+      cyl = `<path d="${side(SS_CORE)}" class="barrel"/>`;
+    }
+    body = `<g transform="translate(${-dx} 0) scale(${k} 1)"><circle r="45" class="well"/><g class="frame"><circle r="45.5" class="rim"/></g></g>`
+      + cyl
+      + `<g transform="translate(${dx} 0) scale(${k} 1)">${face.join("")}${frame}</g>`;
+  } else {
+    body = `<circle r="45" class="well"/>${face.join("")}${frame}`;
+  }
+  return `<svg class="reel" viewBox="-50 -50 100 100" aria-hidden="true" focusable="false">`
+    + `<defs>${defs.join("")}</defs>${body}</svg>`;
 }
 
 // ── Card ─────────────────────────────────────────────────────────────────────
@@ -477,6 +526,7 @@ ha-card { padding: 14px 14px 12px; }
 .rim { stroke-width: 6; }
 .frame line { stroke-width: 5; stroke-linecap: round; }
 .barrel { fill: var(--primary-text-color); stroke: none; }
+.reel > path.barrel { opacity: .85; }
 .hole { fill: var(--card-background-color, var(--ha-card-background, #fff)); }
 .wind { fill: none; stroke: #000; stroke-opacity: .09; stroke-width: .6; }
 .edge { fill: none; stroke: var(--secondary-text-color); stroke-opacity: .8; stroke-width: 1; }
@@ -673,7 +723,7 @@ class SpoolShelfCard extends HTMLElement {
     const amount = [weight, pct].filter(Boolean).join(" · ");
     const label = [sp.vendor, sp.name, sp.material].filter(Boolean).join(" ");
     return `<div class="spool${low ? " low" : ""}" role="button" tabindex="0" data-action="open" data-value="${ssEsc(sp.entity)}" title="${ssEsc(label)}">`
-      + ssSpoolSvg(sp)
+      + ssSpoolSvg(sp, this._cfg.spool_view)
       + `<div class="name">${ssEsc(sp.name)}</div>`
       + (meta ? `<div class="meta">${ssEsc(meta)}</div>` : "")
       + (amount ? `<div class="amount">${amount}</div>` : "")
@@ -951,7 +1001,7 @@ class SpoolShelfCard extends HTMLElement {
       const sp = this._menuSpool();
       if (!sp) return "";
       const meta = [sp.vendor, sp.material].filter(Boolean).join(" · ");
-      const head = `<div class="shead2">${ssSpoolSvg(sp)}<div><div class="name">${ssEsc(sp.name)}</div>`
+      const head = `<div class="shead2">${ssSpoolSvg(sp, c.spool_view)}<div><div class="name">${ssEsc(sp.name)}</div>`
         + (meta ? `<div class="meta">${ssEsc(meta)}</div>` : "")
         + `<div class="amount">${ssEsc(sp.location || t.no_location)}</div></div>${close}</div>`;
       const links = `<div class="links">`
@@ -1019,6 +1069,7 @@ function ssNormConfig(c) {
       .map((e) => e.trim()),
     compact: c.compact === true,
     tap_action: SS_TAPS.includes(c.tap_action) ? c.tap_action : "menu",
+    spool_view: SS_VIEWS.includes(c.spool_view) ? c.spool_view : "front",
     dryer: ssNormDryer(c.dryer),
   };
 }
@@ -1101,6 +1152,7 @@ class SpoolShelfCardEditor extends HTMLElement {
       group_by: c.group_by,
       show_filters: c.show_filters,
       tap_action: c.tap_action,
+      spool_view: c.spool_view,
       dryer: c.dryer ? {
         location: c.dryer.location, name: c.dryer.name,
         temperature_entity: c.dryer.temperature_entity, humidity_entity: c.dryer.humidity_entity,
@@ -1124,6 +1176,7 @@ class SpoolShelfCardEditor extends HTMLElement {
       ] } } },
       { name: "group_by", label: t.e_group, selector: { select: { mode: "dropdown", options: SS_GROUPS.map((g) => ({ value: g, label: t["group_" + g] })) } } },
       { name: "show_filters", label: t.e_filters, selector: { boolean: {} } },
+      { name: "spool_view", label: t.e_view, selector: { select: { mode: "dropdown", options: SS_VIEWS.map((v) => ({ value: v, label: t["view_" + v] })) } } },
       { name: "compact", label: t.e_compact, selector: { boolean: {} } },
       { name: "show_archived", label: t.e_archived, selector: { boolean: {} } },
       { name: "spoolman_url", label: t.e_url, selector: { text: { type: "url" } } },
@@ -1153,6 +1206,7 @@ class SpoolShelfCardEditor extends HTMLElement {
     put("sort", v.sort, SS_SORTS.includes(v.sort) && v.sort !== "name");
     put("group_by", v.group_by, SS_GROUPS.includes(v.group_by) && v.group_by !== "location");
     put("show_filters", true, v.show_filters === true);
+    put("spool_view", v.spool_view, SS_VIEWS.includes(v.spool_view) && v.spool_view !== "front");
     put("compact", true, v.compact === true);
     put("show_archived", true, v.show_archived === true);
     const url = typeof v.spoolman_url === "string" ? v.spoolman_url.trim() : "";

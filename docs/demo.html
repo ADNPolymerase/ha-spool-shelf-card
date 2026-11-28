@@ -29,6 +29,7 @@
   <button data-toggle="compact">Compact</button>
   <button data-toggle="filters">Filters</button>
   <button data-toggle="dryer">Dryer</button>
+  <button data-toggle="view">Front / 3/4</button>
   <select id="sort"><option value="name">Sort: name</option><option value="remaining">Sort: remaining</option><option value="material">Sort: material</option><option value="color">Sort: colour</option></select>
   <select id="group"><option value="location">Group: location</option><option value="material">Group: material</option><option value="color">Group: colour</option><option value="vendor">Group: vendor</option></select>
   <select id="width"><option value="760">Wide</option><option value="420">Narrow</option><option value="340">Phone</option></select>
@@ -135,6 +136,7 @@ document.querySelector(".bar").addEventListener("click", (e) => {
   if (t === "lang") { lang = lang === "en" ? "fr" : "en"; card.hass = hass(); }
   if (t === "compact") { cfg.compact = !cfg.compact; apply(); }
   if (t === "filters") { cfg.show_filters = !cfg.show_filters; apply(); }
+  if (t === "view") { cfg.spool_view = cfg.spool_view === "three_quarter" ? "front" : "three_quarter"; apply(); }
   if (t === "dryer") { if (cfg.dryer) delete cfg.dryer; else cfg.dryer = DRYER; apply(); }
 });
 document.getElementById("sort").addEventListener("change", (e) => { cfg.sort = e.target.value; apply(); });
@@ -147,6 +149,7 @@ if (q.get("theme") === "dark") document.body.className = "dark";
 if (q.get("lang")) { lang = q.get("lang"); }
 if (q.get("compact")) cfg.compact = true;
 if (q.get("shot")) { document.querySelector(".bar").style.display = "none"; document.getElementById("wrap").style.padding = "12px"; }
+if (q.get("view")) cfg.spool_view = q.get("view");
 if (q.get("group")) cfg.group_by = q.get("group");
 if (q.get("width")) document.getElementById("wrap").style.maxWidth = q.get("width") + "px";
 apply();

@@ -30,6 +30,8 @@ Your [Spoolman](https://github.com/Donkie/Spoolman) filament spools in a Lovelac
 - Visual editor for every option, English and French (follows your Home Assistant language), sections layout support.
 - Reads only Home Assistant entities, never the Spoolman API, so it works when Home Assistant is opened over HTTPS.
 
+![Three-quarter view](https://raw.githubusercontent.com/ADNPolymerase/ha-spool-shelf-card/main/docs/three-quarter.png)
+
 ![Spool menu](https://raw.githubusercontent.com/ADNPolymerase/ha-spool-shelf-card/main/docs/menu.png)
 
 ## Requirements
@@ -64,6 +66,7 @@ Copy `dist/ha-spool-shelf-card.js` to `config/www/`, then add `/local/ha-spool-s
 | `show_archived` | `false` | Show archived spools. The integration must fetch them too (its own *show archived* option). |
 | `spoolman_url` | | Spoolman address, for the *Open in Spoolman* button (`<url>/spool/show/<id>`). |
 | `entities` | every spool | List of `sensor.spoolman_spool_<id>` to show, in place of automatic discovery. |
+| `spool_view` | `front` | Spool drawing: `front` or `three_quarter`. |
 | `compact` | `false` | Smaller tiles. |
 
 ### Examples

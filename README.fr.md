@@ -30,6 +30,8 @@ Vos bobines de filament [Spoolman](https://github.com/Donkie/Spoolman) dans une 
 - Éditeur visuel pour toutes les options, anglais et français (suit la langue de Home Assistant), compatible avec la disposition en sections.
 - Ne lit que des entités Home Assistant, jamais l'API Spoolman : fonctionne quand Home Assistant est ouvert en HTTPS.
 
+![Vue 3/4](https://raw.githubusercontent.com/ADNPolymerase/ha-spool-shelf-card/main/docs/three-quarter.fr.png)
+
 ![Menu d'une bobine](https://raw.githubusercontent.com/ADNPolymerase/ha-spool-shelf-card/main/docs/menu.fr.png)
 
 ## Prérequis
@@ -64,6 +66,7 @@ Copier `dist/ha-spool-shelf-card.js` dans `config/www/`, puis ajouter `/local/ha
 | `show_archived` | `false` | Afficher les bobines archivées. L'intégration doit aussi les récupérer (son option *afficher les archivées*). |
 | `spoolman_url` | | Adresse de Spoolman, pour le bouton *Ouvrir dans Spoolman* (`<url>/spool/show/<id>`). |
 | `entities` | toutes | Liste de `sensor.spoolman_spool_<id>` à afficher, à la place de la découverte automatique. |
+| `spool_view` | `front` | Dessin des bobines : `front` (de face) ou `three_quarter` (vue 3/4). |
 | `compact` | `false` | Tuiles plus petites. |
 
 ### Exemples

@@ -321,6 +321,23 @@ const norm = (s) => String(s).replace(/[  ]/g, ' ');
   check('an empty spool draws no filament', thick(0), 0);
 }
 
+{
+  const tq = (o, cfg = {}) => html(card({ spool_view: 'three_quarter', ...cfg }, hassOf([spool(1, o)])));
+  const out = tq({});
+  check('front view by default', html(card({}, hassOf([spool(1)]))).includes('scale('), false);
+  contains('three-quarter: flanges squeezed into ellipses', out, 'scale(0.52 1)');
+  contains('three-quarter: the filament seen from the side in its colour', out, 'fill="#EA140E" class="side"');
+  const width = (o) => { const m = /<path d="M-15 (-?[\d.]+)L/.exec(tq(o)); return m ? -parseFloat(m[1]) : 0; };
+  check('three-quarter: the side shrinks as the spool empties', width({ left: 1000 }) > width({ left: 300 }), true);
+  contains('three-quarter: an empty spool shows its barrel', tq({ left: 0 }), 'class="barrel"/>');
+  check('three-quarter: an empty spool has no filament side', tq({ left: 0 }).includes('class="side"'), false);
+  const coax = tq({ attrs: { filament_multi_color_hexes: 'FF0000,0000FF', filament_multi_color_direction: 'coaxial' } });
+  contains('three-quarter coaxial: colours side by side', coax, 'stop-color="#0000FF"');
+  contains('three-quarter longitudinal: the outer colour on the side', tq({ attrs: { filament_multi_color_hexes: 'FF0000,0000FF', filament_multi_color_direction: 'longitudinal' } }), 'fill="#0000FF" class="side"');
+  check('three-quarter: white keeps its outline on the side', /<path d="[^"]+" class="edge"\/>/.test(tq({ hex: 'FFFFFF' })), true);
+  check('an unknown view falls back to front', html(card({ spool_view: 'top' }, hassOf([spool(1)]))).includes('scale('), false);
+}
+
 // ── Translations ─────────────────────────────────────────────────────────────
 
 {
@@ -562,7 +579,7 @@ function editor(cfg, hass) {
   check('editor shows the default threshold', data.low_threshold, 200);
   check('editor shows the default dimmed location', data.dimmed_locations.join(','), 'En commande');
   const names = e._form.schema.map((s) => s.name).join(',');
-  check('editor covers every option', names, 'title,low_threshold,sort,group_by,show_filters,compact,show_archived,spoolman_url,tap_action,dryer,location_order,dimmed_locations,entities');
+  check('editor covers every option', names, 'title,low_threshold,sort,group_by,show_filters,spool_view,compact,show_archived,spoolman_url,tap_action,dryer,location_order,dimmed_locations,entities');
   const locs = e._form.schema.find((s) => s.name === 'location_order').selector.select.options.map((o) => o.value).join(',');
   check('editor offers the known locations', locs, 'Atelier,En commande');
 
@@ -578,6 +595,8 @@ function editor(cfg, hass) {
   const grouped = fire({ ...data, group_by: 'color', show_filters: true });
   check('group_by written', grouped && grouped.group_by, 'color');
   check('show_filters written', grouped && grouped.show_filters, true);
+  const view = fire({ ...data, spool_view: 'three_quarter' });
+  check('spool_view written', view && view.spool_view, 'three_quarter');
   const dried = fire({ ...data, tap_action: 'spoolman', dryer: { location: ' Séchoir ', name: '', capacity: '2', temperature_entity: 'sensor.t' } });
   check('tap_action written', dried && dried.tap_action, 'spoolman');
   check('dryer written without empty fields', dried && JSON.stringify(dried.dryer), '{"location":"Séchoir","temperature_entity":"sensor.t","capacity":2}');
@@ -586,7 +605,7 @@ function editor(cfg, hass) {
   check('defaults left out', cfg && ('dimmed_locations' in cfg || 'show_archived' in cfg), false);
   const cleared = fire({ ...data, title: 'Stock', low_threshold: 150, sort: 'remaining', compact: true, spoolman_url: 'http://x:7912', dimmed_locations: [] });
   check('an emptied dimmed list is kept as []', cleared && Array.isArray(cleared.dimmed_locations) && cleared.dimmed_locations.length, 0);
-  const back = fire({ ...data, tap_action: 'menu', dryer: {}, group_by: 'location', show_filters: false, low_threshold: 200, sort: 'name', compact: false, title: '', spoolman_url: '', dimmed_locations: ['En commande'] });
+  const back = fire({ ...data, spool_view: 'front', tap_action: 'menu', dryer: {}, group_by: 'location', show_filters: false, low_threshold: 200, sort: 'name', compact: false, title: '', spoolman_url: '', dimmed_locations: ['En commande'] });
   check('back to defaults removes the keys', back && Object.keys(back).join(','), 'type');
 }
 
