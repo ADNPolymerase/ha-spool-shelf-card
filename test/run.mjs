@@ -256,6 +256,8 @@ const norm = (s) => String(s).replace(/[  ]/g, ' ');
   check('an unknown group_by falls back to location', secs({ group_by: 'size' }), 'Atelier,En commande');
   const names = (cfg) => [...html(card(cfg, h)).matchAll(/class="name">([^<]+)</g)].map((m) => m[1]).join('');
   check('sort by colour', names({ sort: 'color' }), 'wkrno');
+  const blues = hassOf([spool(1, { name: 'x', hex: '2240AF' }), spool(2, { name: 'y', hex: '00CED1' }), spool(3, { name: 'z', hex: '4D9CE1' })]);
+  check('sort by colour follows the hue within a family', [...html(card({ sort: 'color' }, blues)).matchAll(/class="name">([^<]+)</g)].map((m) => m[1]).join(''), 'yzx');
 }
 
 {
