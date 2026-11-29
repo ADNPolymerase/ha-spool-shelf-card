@@ -670,6 +670,7 @@ ha-card { padding: 14px 14px 12px; }
 .plabel { font-size: .72rem; font-weight: 700; color: var(--secondary-text-color); display: flex; gap: 4px; align-items: center; }
 .pslot.active .plabel { color: var(--primary-color); }
 .pslot .spool, .pslot .slot { width: 100%; box-sizing: border-box; }
+.pslot .spool:hover, .pslot .slot:hover { background: none; }
 .ghost .reel { opacity: .55; }
 .warn { font-size: .68rem; color: var(--warning-color, #ffa600); text-align: center; }
 .suggest { font-size: .7rem; color: var(--primary-color); text-align: center; }
