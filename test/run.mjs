@@ -619,7 +619,33 @@ function canvas(slots, extra = {}) {
   const c2 = card({ printer: { prefix: P } }, h2);
   c2._openMenu('sensor.spoolman_spool_2');
   await c2._assign(c2._menuSpool(), 1);
-  check('without storage_location only the new spool moves', JSON.stringify(h2.calls.map((x) => x.data)), '[{"id":2,"location":"CANVAS A1"}]');
+  check('without storage_location the old spool loses the slot location', JSON.stringify(h2.calls.map((x) => x.data)), '[{"id":1,"location":""},{"id":2,"location":"CANVAS A1"}]');
+  const h3 = hassOf([spool(1, { location: 'CANVAS A1' }), spool(3, { location: 'CANVAS A1' }), spool(2, { location: 'Atelier' })], canvas([null, null, null, null]));
+  const c3 = card({ printer: { prefix: P, storage_location: 'Atelier' } }, h3);
+  c3._openMenu('sensor.spoolman_spool_2');
+  await c3._assign(c3._menuSpool(), 1);
+  check('every spool already in the slot leaves it', JSON.stringify(h3.calls.map((x) => x.data)), '[{"id":1,"location":"Atelier"},{"id":3,"location":"Atelier"},{"id":2,"location":"CANVAS A1"}]');
+  const h4 = hassOf([spool(1, { location: 'CANVAS A1' }), spool(2, { location: 'Atelier' })], canvas([null, null, null, null]));
+  const c4 = card({ printer: { prefix: P } }, h4);
+  c4._openMenu('sensor.spoolman_spool_1');
+  await c4._assign(c4._menuSpool(), 1);
+  check('the spool put back in its own slot is not moved out', JSON.stringify(h4.calls.map((x) => x.data)), '[]');
+}
+
+{
+  // Two spools in Spoolman for the same slot: the one the printer reports wins.
+  const h = hassOf([
+    spool(5, { name: 'CR-PETG Blanc', material: 'PETG', hex: 'FFFFFF', location: 'CANVAS A1' }),
+    spool(11, { name: 'Rouge franc', material: 'PLA', hex: 'EA140E', location: 'CANVAS A1' }),
+  ], canvas([{ color: '#F72221', type: 'PLA' }, null, null, null]));
+  const c = card({ printer: { prefix: P } }, h);
+  check('the spool closest to the slot is shown in it', String(c._spoolInSlot(1, c._all).id), '11');
+  const h2 = hassOf([
+    spool(5, { name: 'CR-PETG Blanc', material: 'PETG', hex: 'FFFFFF', location: 'CANVAS A1' }),
+    spool(11, { name: 'Rouge franc', material: 'PLA', hex: 'EA140E', location: 'CANVAS A1' }),
+  ], canvas([{ color: '#FFFFFF', type: 'PETG' }, null, null, null]));
+  const c2 = card({ printer: { prefix: P } }, h2);
+  check('whatever the order in Spoolman', String(c2._spoolInSlot(1, c2._all).id), '5');
 }
 
 {

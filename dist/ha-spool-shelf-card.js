@@ -1156,10 +1156,22 @@ class SpoolShelfCard extends HTMLElement {
     return { slots, online, linked, kind: setup.kind };
   }
 
-  /** The spool Spoolman has in a slot, if any. */
-  _spoolInSlot(n, spools) {
+  /** Every spool Spoolman places in a slot. */
+  _spoolsInSlot(n, spools) {
     const loc = ssFold(this._slotLocations()[n - 1]);
-    return spools.find((s) => ssFold(s.location) === loc) || null;
+    return spools.filter((s) => ssFold(s.location) === loc);
+  }
+
+  /**
+   * The spool Spoolman has in a slot, if any. When several spools share the
+   * slot's location, the one closest to what the printer reports.
+   */
+  _spoolInSlot(n, spools) {
+    const list = this._spoolsInSlot(n, spools);
+    if (list.length < 2) return list[0] || null;
+    const slot = ssReadSlot(this._hass, this._printerSetup().ids[n - 1], n - 1);
+    if (!slot.loaded) return list[0];
+    return list.map((s) => ({ s, m: ssMatch(slot, s) })).sort((a, b) => a.m.score - b.m.score)[0].s;
   }
 
   /** Spools that could be in a slot, closest to what the printer reports first. */
@@ -1208,15 +1220,18 @@ class SpoolShelfCard extends HTMLElement {
     else this._openMenu(`@slot:${n}`);
   }
 
-  /** Puts a spool in a slot; the one already there goes to storage_location. */
+  /**
+   * Puts a spool in a slot. The spools already there leave it: to
+   * storage_location, or to no location without it.
+   */
   async _assign(sp, n) {
     if (!sp || !n) return false;
     const p = this._cfg.printer;
     const loc = this._slotLocations()[n - 1];
-    const prev = this._spoolInSlot(n, this._all || []);
-    if (prev && prev !== sp && p.storage_location) {
+    const prev = this._spoolsInSlot(n, this._all || []).filter((s) => s !== sp && s.entity !== sp.entity);
+    for (const old of prev) {
       try {
-        await this._hass.callService("spoolman", "patch_spool", { id: Number(prev.id), location: p.storage_location });
+        await this._hass.callService("spoolman", "patch_spool", { id: Number(old.id), location: p.storage_location || "" });
       } catch (e) {
         this._menuError = `${SS_T[ssLang(this._hass)].failed}: ${(e && e.message) || e}`;
         if (this._menu) this._render();
