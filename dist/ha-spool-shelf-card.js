@@ -95,7 +95,8 @@ const SS_T = {
     unit_off: "Not connected",
     slot_empty: "Empty",
     printing: "Printing",
-    not_in_spoolman: "Not in Spoolman",
+    not_in_spoolman: "Not assigned in Spoolman",
+    loaded_in: (slot) => `Probably in ${slot}: tap to assign it`,
     mismatch: "The printer reports another filament",
     which_spool: (slot) => `Which spool is in ${slot}?`,
     match: "matches",
@@ -183,7 +184,8 @@ const SS_T = {
     unit_off: "Non connecté",
     slot_empty: "Vide",
     printing: "En cours",
-    not_in_spoolman: "Absente de Spoolman",
+    not_in_spoolman: "Non associée dans Spoolman",
+    loaded_in: (slot) => `Sans doute en ${slot} : appuyer pour l'y associer`,
     mismatch: "L'imprimante annonce un autre filament",
     which_spool: (slot) => `Quelle bobine est en ${slot} ?`,
     match: "correspond",
@@ -614,7 +616,10 @@ ha-card { padding: 14px 14px 12px; }
 .shead { display: flex; align-items: baseline; gap: 8px; margin: 0 2px 6px; font-size: .8rem; color: var(--secondary-text-color); }
 .loc { font-weight: 600; color: var(--primary-text-color); background: var(--secondary-background-color); border-radius: 999px; padding: 1px 9px; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px 4px; }
-.spool { display: flex; flex-direction: column; align-items: center; text-align: center; min-width: 0; padding: 6px 4px; border-radius: 10px; cursor: pointer; outline: none; }
+.spool { position: relative; display: flex; flex-direction: column; align-items: center; text-align: center; min-width: 0; padding: 6px 4px; border-radius: 10px; cursor: pointer; outline: none; }
+.spool.guessed { box-shadow: inset 0 0 0 1.5px var(--primary-color); }
+.slottag { position: absolute; top: 4px; right: 4px; z-index: 1; font: inherit; font-size: .7rem; font-weight: 700; cursor: pointer; padding: 1px 7px; border-radius: 999px; border: none; background: var(--primary-color); color: var(--text-primary-color, #fff); }
+.slottag.weak { background: var(--card-background-color, #fff); color: var(--primary-color); box-shadow: inset 0 0 0 1.5px var(--primary-color); }
 .spool:hover { background: var(--secondary-background-color); }
 .spool:focus-visible { box-shadow: 0 0 0 2px var(--primary-color); }
 .reel { width: 64px; height: 64px; display: block; }
@@ -845,7 +850,12 @@ class SpoolShelfCard extends HTMLElement {
     const pct = !dim && sp.pct !== null ? ssEsc(fmt.pct(sp.pct)) : "";
     const amount = [weight, pct].filter(Boolean).join(" · ");
     const label = [sp.vendor, sp.name, sp.material].filter(Boolean).join(" ");
-    return `<div class="spool${low ? " low" : ""}" role="button" tabindex="0" data-action="open" data-value="${ssEsc(sp.entity)}" title="${ssEsc(label)}">`
+    const guess = opts && opts.guess;
+    const badge = guess
+      ? `<button class="slottag${guess.good ? "" : " weak"}" data-action="assign-slot" data-value="${guess.n}|${ssEsc(sp.entity)}" title="${ssEsc(t.loaded_in(guess.label))}">${ssEsc(guess.label)}${guess.good ? "" : " ?"}</button>`
+      : "";
+    return `<div class="spool${low ? " low" : ""}${guess ? " guessed" : ""}" role="button" tabindex="0" data-action="open" data-value="${ssEsc(sp.entity)}" title="${ssEsc(label)}">`
+      + badge
       + ssSpoolSvg(sp, this._cfg.spool_view, opts)
       + `<div class="name">${ssEsc(sp.name)}</div>`
       + (meta ? `<div class="meta">${ssEsc(meta)}</div>` : "")
@@ -909,13 +919,15 @@ class SpoolShelfCard extends HTMLElement {
           .map(([k, m]) => `<button class="chip${this._filter === k ? " on" : ""}" data-action="filter" data-value="${ssEsc(k)}">${ssEsc(m.label)} <span>${m.n}</span></button>`).join("")
         + `</div>`
       : "";
+    const guessed = new Map();
+    if (c.printer) for (const g of this._slotGuesses(this._printerState()).values()) guessed.set(g.spool.entity, g);
     const body = (sections.length || dryer || c.printer)
       ? (c.printer || dryer ? `<div class="boxes">${this._printerHtml(inPrinter, fmt, t)}${this._dryerHtml(inDryer, fmt, t)}</div>` : "") + sections.map((sec) => {
         const w = sec.spools.reduce((n, s) => n + (s.remaining || 0), 0);
         return `<div class="section${sec.dim ? " dim" : ""}">`
           + `<div class="shead"><span class="loc">${ssEsc(sec.label)}</span>`
           + `<span>${sec.spools.length} · ${ssEsc(fmt.weight(w))}</span></div>`
-          + `<div class="grid">${sec.spools.map((s) => this._tile(s, sec.dim, fmt, t)).join("")}</div>`
+          + `<div class="grid">${sec.spools.map((s) => this._tile(s, sec.dim, fmt, t, "", { guess: guessed.get(s.entity) })).join("")}</div>`
           + `</div>`;
       }).join("")
       : `<div class="empty">${ssEsc(t.empty)}</div>`;
@@ -951,6 +963,10 @@ class SpoolShelfCard extends HTMLElement {
     else if (action === "dry") this._move(this._spools.get(value), this._cfg.dryer && this._cfg.dryer.location);
     else if (action === "slot") this._tapSlot(parseInt(value, 10));
     else if (action === "assign-here") this._assign(this._menuSpool(), parseInt(value, 10));
+    else if (action === "assign-slot") {
+      const [n, entity] = value.split("|");
+      this._assign(this._spools.get(entity), parseInt(n, 10));
+    }
     else if (action === "assign") this._assign(this._spools.get(value), this._slotOfMenu());
     else if (action === "move-input") this._move(this._menuSpool(), this._inputValue(".newloc"));
     else if (action === "save-weight") this._saveWeight(this._menuSpool(), this._inputValue(".weight"));
@@ -1156,6 +1172,35 @@ class SpoolShelfCard extends HTMLElement {
       .sort((a, b) => a.m.score - b.m.score);
   }
 
+  /**
+   * For each loaded slot Spoolman has no spool in, the spool most likely to be
+   * there. The spool is in Spoolman, so the closest one is always taken; one
+   * spool goes to one slot only, the closest pairs first.
+   */
+  _slotGuesses(st) {
+    const out = new Map();
+    if (!this._cfg.printer) return out;
+    const pairs = [];
+    for (const slot of st.slots) {
+      if (!slot.loaded || this._spoolInSlot(slot.n, this._all || [])) continue;
+      for (const { s, m } of this._candidates(slot)) pairs.push({ slot, s, m });
+    }
+    pairs.sort((a, b) => a.m.score - b.m.score);
+    const taken = new Set();
+    for (const p of pairs) {
+      if (out.has(p.slot.n) || taken.has(p.s.entity)) continue;
+      out.set(p.slot.n, { spool: p.s, good: p.m.good, label: p.slot.label, n: p.slot.n });
+      taken.add(p.s.entity);
+    }
+    return out;
+  }
+
+  _guessFor(sp) {
+    if (!this._cfg.printer) return undefined;
+    for (const g of this._slotGuesses(this._printerState()).values()) if (g.spool.entity === sp.entity) return g;
+    return undefined;
+  }
+
   _tapSlot(n) {
     const sp = this._spoolInSlot(n, this._all || []);
     if (sp) this._openMenu(sp.entity);
@@ -1184,6 +1229,7 @@ class SpoolShelfCard extends HTMLElement {
     const p = this._cfg.printer;
     if (!p) return "";
     const st = this._printerState();
+    const guesses = this._slotGuesses(st);
     const unlinked = st.online && st.linked === false;
     const status = !st.online ? t.printer_offline : unlinked ? (st.kind === "elegoo" ? t.canvas_off : t.unit_off) : "";
     const canvas = p.layout === "canvas";
@@ -1202,12 +1248,12 @@ class SpoolShelfCard extends HTMLElement {
       } else if (slot.loaded) {
         // Filament the printer reports but Spoolman does not place here.
         const ghost = { colors: slot.colors, pct: slot.remain === null ? 100 : slot.remain, direction: "coaxial" };
-        const best = this._candidates(slot)[0];
+        const guess = guesses.get(slot.n);
         inner = `<div class="spool ghost" role="button" tabindex="0" data-action="slot" data-value="${slot.n}" title="${ssEsc(t.reported(reported))}">`
           + ssSpoolSvg(ghost, this._cfg.spool_view, turn)
           + `<div class="name">${ssEsc(slot.name || slot.type || "?")}</div>`
           + `<div class="meta">${ssEsc(t.not_in_spoolman)}</div>`
-          + (best && best.m.good ? `<div class="suggest">${ssEsc(best.s.name)} ?</div>` : "")
+          + (guess ? `<div class="suggest">${ssEsc(guess.spool.name)}${guess.good ? "" : " ?"}</div>` : "")
           + `</div>`;
       } else {
         inner = `<div class="slot" role="button" tabindex="0" data-action="slot" data-value="${slot.n}">`
@@ -1255,7 +1301,7 @@ class SpoolShelfCard extends HTMLElement {
       + `<div class="dlid"><span class="dname">${ssEsc(dryer.name || dryer.location)}</span>`
       + (screen ? `<span class="screen">${ssEsc(screen)}</span>` : "")
       + `</div><div class="grid">`
-      + spools.map((sp) => this._tile(sp, false, fmt, t, since(sp))).join("")
+      + spools.map((sp) => this._tile(sp, false, fmt, t, since(sp), { guess: this._guessFor(sp) })).join("")
       + slot.repeat(free)
       + `</div></div></div>`;
   }

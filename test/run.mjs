@@ -573,8 +573,12 @@ function canvas(slots, extra = {}) {
   check('four slots', (box.match(/class="pslot( active)?"/g) || []).length, 4);
   contains('the spool Spoolman puts in A1 is drawn there', box, '>Noir<');
   check('and not repeated below', count(out, '>Noir<'), 1);
-  contains('A2: filament the printer reports but Spoolman does not place', box, 'Not in Spoolman');
-  contains('with the closest spool suggested', box, 'class="suggest">Bleu clair ?<');
+  contains('A2: filament the printer reports but Spoolman does not place', box, 'Not assigned in Spoolman');
+  contains('with the closest spool suggested', box, 'class="suggest">Bleu clair<');
+  const list = out.slice(out.indexOf('class="section'));
+  contains('the guessed spool is marked in the list with its slot', list, 'data-action="assign-slot" data-value="2|sensor.spoolman_spool_2"');
+  contains('a close match gets a plain badge', list, 'title="Probably in A2: tap to assign it">A2<');
+  check('only that spool is marked', count(list, 'class="slottag'), 1);
   contains('A3: a spool whose type and colour differ is flagged', box, 'The printer reports another filament');
   contains('A4: empty slot', box, '>Empty<');
   contains('the slot printing is highlighted', box, 'class="pslot active"><div class="plabel">A2 · Printing<');
@@ -638,11 +642,33 @@ function canvas(slots, extra = {}) {
     canvas([{ color: '#EA140E', type: 'PLA' }, { color: '#FFFFFF', type: 'PLA+' }, null, null]));
   const out = html(card({ printer: { prefix: P } }, h));
   const a1 = out.slice(out.indexOf('<div class="plabel">A1'), out.indexOf('<div class="plabel">A2'));
-  check('no suggestion when no spool matches', a1.includes('class="suggest"'), false);
+  contains('the closest spool is suggested even when far, with a question mark', a1, 'class="suggest">Bleu ?<');
+  check('and its badge in the list says so', /class="slottag weak"[^>]*>A1 \?</.test(out), true);
   const h2 = hassOf([spool(1, { name: 'Blanc', hex: 'FFFFFF', material: 'PLA', location: 'Atelier' })],
     canvas([{ color: '#EA140E', type: 'PLA' }, { color: '#FFFFFF', type: 'PLA+' }, null, null]));
   const out2 = html(card({ printer: { prefix: P } }, h2));
-  contains('PLA+ reported matches a PLA spool', out2, 'class="suggest">Blanc ?<');
+  contains('PLA+ reported matches a PLA spool', out2, 'class="suggest">Blanc<');
+}
+
+{
+  // Two white slots, one white spool: it goes to one slot, the other gets the next closest.
+  const h = hassOf([
+    spool(1, { name: 'Blanc', hex: 'FFFFFF', material: 'PLA', location: 'Atelier' }),
+    spool(2, { name: 'Blanc mat', hex: 'F6F6F6', material: 'PLA', location: 'Atelier' }),
+    spool(3, { name: 'Jaune', hex: 'FEF406', material: 'PLA', location: 'En commande' }),
+  ], canvas([{ color: '#FFFFFF', type: 'PLA' }, { color: '#F7F7F7', type: 'PLA' }, { color: '#FEF406', type: 'PLA' }, null]));
+  const c = card({ printer: { prefix: P } }, h);
+  const out = html(c);
+  contains('A1 gets the exact white', out, 'data-value="1|sensor.spoolman_spool_1"');
+  contains('A2 gets the other white', out, 'data-value="2|sensor.spoolman_spool_2"');
+  check('a spool on order is never guessed', out.includes('|sensor.spoolman_spool_3"'), false);
+  check('one badge per spool', count(out, 'class="slottag'), 2);
+  act(c, 'assign-slot', '2|sensor.spoolman_spool_2');
+  await settle();
+  check('tapping the badge assigns the spool to that slot', JSON.stringify(h.calls[0] && h.calls[0].data), '{"id":2,"location":"CANVAS A2"}');
+  const none = html(card({ printer: { prefix: P } }, hassOf([spool(1, { location: 'CANVAS A1' })], canvas([{ color: '#FF0000', type: 'PLA' }, null, null, null]))));
+  check('a slot Spoolman fills gives no badge', none.includes('class="slottag'), false);
+  check('no printer, no badge', html(card({}, h)).includes('class="slottag'), false);
 }
 
 // ── Bambu Lab AMS ────────────────────────────────────────────────────────────
@@ -680,7 +706,7 @@ function tray(id, o = {}) {
   contains('a spool in AMS B4 is drawn there', box, '>Gris<');
   contains('the active tray from its attribute', box, 'class="pslot active"><div class="plabel">A1 · Printing<');
   contains('a tray Spoolman does not know shows the filament name', box, '>Bambu PETG HF<');
-  contains('with the closest spool suggested', box, 'class="suggest">Vert ?<');
+  contains('with the closest spool suggested', box, 'class="suggest">Vert<');
   check('an empty tray shows as empty', count(box, '>Empty<'), 4);
   contains('a multi-colour tray draws each colour', box, 'stroke="#0000FF"');
   contains('the remain percentage goes into what the printer reports', box, 'title="Printer: Bambu PETG HF · 55%"');

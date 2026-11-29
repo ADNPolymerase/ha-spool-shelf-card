@@ -26,7 +26,7 @@ Your [Spoolman](https://github.com/Donkie/Spoolman) filament spools in a Lovelac
 - Header with the number of spools, the total weight and how many spools are below your low stock threshold. Spools below it show their weight in red.
 - Group by location, material, colour family or vendor, sort by name, weight left, material or colour, and filter by material with one button per material.
 - A tap opens a menu to move the spool (to the dryer or any location), correct its weight or archive it. Changes go to Spoolman through the integration's `spoolman.patch_spool` action.
-- A printer box for an Elegoo CANVAS or Bambu Lab AMS units (in a row, or 2 x 2 like the CANVAS): the slots with the spool Spoolman has in each, the filament the printer reports, the slot printing (its spool turns), a warning when they differ, and the closest spool suggested for a slot Spoolman does not know.
+- A printer box for an Elegoo CANVAS or Bambu Lab AMS units (in a row, or 2 x 2 like the CANVAS): the slots with the spool Spoolman has in each, the filament the printer reports, the slot printing (its spool turns), a warning when they differ, and, for a slot Spoolman has no spool in, the closest spool, also marked with the slot in the list (a tap on the mark assigns it).
 - A dryer drawn as a box at the top: its spools, free slots (tap one to pick a spool to dry), temperature and humidity from your sensors, and how long each spool has been drying.
 - Visual editor for every option, English and French (follows your Home Assistant language), sections layout support.
 - Reads only Home Assistant entities, never the Spoolman API, so it works when Home Assistant is opened over HTTPS.
