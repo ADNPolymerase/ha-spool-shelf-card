@@ -607,7 +607,7 @@ ha-card { padding: 14px 14px 12px; }
 .chip.on { background: var(--primary-color); border-color: var(--primary-color); color: var(--text-primary-color, #fff); }
 .chip.on span { color: inherit; opacity: .8; }
 .section { padding: 8px 0 4px; border-top: 1px solid var(--divider-color); }
-.head + .section, .filters + .section, .dryer + .section { border-top: none; }
+.head + .section, .filters + .section, .boxes + .section { border-top: none; }
 .dryer .grid { grid-template-columns: repeat(auto-fill, 96px); }
 .compact .dryer .grid { grid-template-columns: repeat(auto-fill, 72px); }
 .section.dim { border: 1px dashed var(--divider-color); border-radius: 12px; padding: 8px 8px 4px; margin-top: 10px; opacity: .6; }
@@ -633,7 +633,7 @@ ha-card { padding: 14px 14px 12px; }
 .amount b { font-weight: 600; color: var(--primary-text-color); }
 .spool.low .amount b { color: var(--error-color); }
 .tag { margin-top: 2px; font-size: .68rem; color: var(--secondary-text-color); border: 1px solid var(--divider-color); border-radius: 999px; padding: 0 6px; }
-.dryer { margin: 4px 0 10px; }
+.dryer { flex: 0 1 auto; min-width: 0; }
 .dbox { position: relative; width: fit-content; min-width: 220px; max-width: 100%; box-sizing: border-box; border: 2px solid var(--secondary-text-color); border-radius: 14px; padding: 30px 6px 6px; background: var(--secondary-background-color); }
 .dryer.warm .dbox { border-color: var(--warning-color, #ffa600); background: color-mix(in srgb, var(--warning-color, #ffa600) 9%, var(--secondary-background-color)); }
 .dlid { position: absolute; left: 0; right: 0; top: 0; height: 22px; border-radius: 11px 11px 0 0; background: var(--secondary-text-color); display: flex; align-items: center; justify-content: space-between; padding: 0 10px; gap: 8px; }
@@ -645,7 +645,9 @@ ha-card { padding: 14px 14px 12px; }
 .slot svg { width: 64px; height: 64px; }
 .compact .slot svg { width: 44px; height: 44px; }
 .slot circle { fill: none; stroke: var(--secondary-text-color); stroke-width: 2; stroke-dasharray: 5 5; }
-.printer { margin: 4px 0 10px; }
+.boxes { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-start; margin: 4px 0 10px; }
+.printer { flex: 1 1 100%; min-width: 0; }
+.printer.fit { flex: 0 1 auto; }
 .pbox { position: relative; border: 2px solid var(--primary-text-color); border-radius: 14px; padding: 30px 6px 6px; background: var(--secondary-background-color); }
 .plid { position: absolute; left: 0; right: 0; top: 0; height: 22px; border-radius: 11px 11px 0 0; background: var(--primary-text-color); display: flex; align-items: center; justify-content: space-between; padding: 0 10px; gap: 8px; }
 .printer.off .pbox { opacity: .7; border-style: dashed; }
@@ -908,7 +910,7 @@ class SpoolShelfCard extends HTMLElement {
         + `</div>`
       : "";
     const body = (sections.length || dryer || c.printer)
-      ? this._printerHtml(inPrinter, fmt, t) + this._dryerHtml(inDryer, fmt, t) + sections.map((sec) => {
+      ? (c.printer || dryer ? `<div class="boxes">${this._printerHtml(inPrinter, fmt, t)}${this._dryerHtml(inDryer, fmt, t)}</div>` : "") + sections.map((sec) => {
         const w = sec.spools.reduce((n, s) => n + (s.remaining || 0), 0);
         return `<div class="section${sec.dim ? " dim" : ""}">`
           + `<div class="shead"><span class="loc">${ssEsc(sec.label)}</span>`
