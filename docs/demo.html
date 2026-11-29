@@ -31,6 +31,8 @@
   <button data-toggle="dryer">Dryer</button>
   <button data-toggle="view">Front / 3/4</button>
   <button data-toggle="printer">Printer</button>
+  <button data-toggle="unit">CANVAS / AMS</button>
+  <button data-toggle="layout">Row / 2 x 2</button>
   <select id="sort"><option value="name">Sort: name</option><option value="remaining">Sort: remaining</option><option value="material">Sort: material</option><option value="color">Sort: colour</option></select>
   <select id="group"><option value="location">Group: location</option><option value="material">Group: material</option><option value="color">Group: colour</option><option value="vendor">Group: vendor</option></select>
   <select id="width"><option value="760">Wide</option><option value="420">Narrow</option><option value="340">Phone</option></select>
@@ -102,6 +104,17 @@ function printerStates() {
   });
   put(`binary_sensor.${PRINTER}_canvas_connected`, "on");
   put(`sensor.${PRINTER}_active_tray_id`, "00");
+  // A Bambu Lab printer with one AMS, as ha-bambulab reports it.
+  const trays = [
+    { color: "#000000FF", type: "PLA", name: "Bambu PLA Basic", active: true, remain: 64 },
+    { color: "#FFFFFFFF", type: "PLA", name: "Bambu PLA Basic", remain: 82 },
+    { color: "#4A99DEFF", type: "PLA", name: "eSun PLA", remain: -1 },
+    { empty: true },
+  ];
+  trays.forEach((tr, i) => put(`sensor.x1c_ams_1_tray_${i + 1}`, tr.empty ? "Empty" : tr.name, {
+    color: tr.empty ? "#00000000" : tr.color, cols: tr.empty ? [] : [tr.color], type: tr.empty ? "" : tr.type,
+    name: tr.empty ? "" : tr.name, empty: !!tr.empty, active: !!tr.active, remain: tr.remain ?? -1,
+  }));
   return s;
 }
 
@@ -131,7 +144,9 @@ function states() {
 
 const card = document.createElement("ha-spool-shelf-card");
 const DRYER = { location: "Séchoir", name: "Sunlu S2", temperature_entity: "sensor.dryer_temperature", humidity_entity: "sensor.dryer_humidity", capacity: 2, since_field: "dried_at" };
-const PRINTER_CFG = { prefix: PRINTER, name: "Centauri Carbon 2", storage_location: "Atelier" };
+const CANVAS_CFG = { prefix: PRINTER, name: "Centauri Carbon 2", storage_location: "Atelier" };
+const AMS_CFG = { prefix: "x1c_ams_1", name: "X1 Carbon", location_prefix: "CANVAS", storage_location: "Atelier" };
+let PRINTER_CFG = CANVAS_CFG;
 const cfg = { type: "custom:ha-spool-shelf-card", sort: "name", compact: false, show_filters: true, dryer: DRYER, printer: PRINTER_CFG };
 let lang = "en";
 const hass = () => ({
@@ -162,6 +177,8 @@ document.querySelector(".bar").addEventListener("click", (e) => {
   if (t === "filters") { cfg.show_filters = !cfg.show_filters; apply(); }
   if (t === "view") { cfg.spool_view = cfg.spool_view === "three_quarter" ? "front" : "three_quarter"; apply(); }
   if (t === "printer") { if (cfg.printer) delete cfg.printer; else cfg.printer = PRINTER_CFG; apply(); }
+  if (t === "unit") { PRINTER_CFG = PRINTER_CFG === CANVAS_CFG ? AMS_CFG : CANVAS_CFG; cfg.printer = { ...PRINTER_CFG, layout: cfg.printer && cfg.printer.layout }; apply(); }
+  if (t === "layout") { cfg.printer = { ...(cfg.printer || PRINTER_CFG), layout: cfg.printer && cfg.printer.layout === "canvas" ? "row" : "canvas" }; apply(); }
   if (t === "dryer") { if (cfg.dryer) delete cfg.dryer; else cfg.dryer = DRYER; apply(); }
 });
 document.getElementById("sort").addEventListener("change", (e) => { cfg.sort = e.target.value; apply(); });
@@ -175,6 +192,8 @@ if (q.get("lang")) { lang = q.get("lang"); }
 if (q.get("compact")) cfg.compact = true;
 if (q.get("shot")) { document.querySelector(".bar").style.display = "none"; document.getElementById("wrap").style.padding = "12px"; }
 if (q.get("view")) cfg.spool_view = q.get("view");
+if (q.get("unit") === "ams") { PRINTER_CFG = AMS_CFG; cfg.printer = AMS_CFG; }
+if (q.get("layout")) cfg.printer = { ...cfg.printer, layout: q.get("layout") };
 if (q.get("group")) cfg.group_by = q.get("group");
 if (q.get("width")) document.getElementById("wrap").style.maxWidth = q.get("width") + "px";
 apply();

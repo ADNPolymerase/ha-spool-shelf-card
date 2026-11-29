@@ -645,6 +645,93 @@ function canvas(slots, extra = {}) {
   contains('PLA+ reported matches a PLA spool', out2, 'class="suggest">Blanc ?<');
 }
 
+// ── Bambu Lab AMS ────────────────────────────────────────────────────────────
+
+function tray(id, o = {}) {
+  return sensor(id, o.empty ? 'Empty' : (o.name ?? 'Bambu PLA Basic'), {
+    color: o.empty ? '#00000000' : (o.color ?? '#FF0000FF'), cols: o.cols ?? [o.color ?? '#FF0000FF'],
+    type: o.empty ? '' : (o.type ?? 'PLA'), empty: !!o.empty, active: !!o.active, remain: o.remain ?? -1, name: o.empty ? '' : (o.name ?? 'Bambu PLA Basic'),
+  });
+}
+
+{
+  const T = (u, n) => `sensor.x1c_ams_${u}_tray_${n}`;
+  const h = hassOf([
+    spool(1, { name: 'Rouge', hex: 'FF0000', material: 'PLA', location: 'AMS A1' }),
+    spool(2, { name: 'Vert', hex: '00AE42', material: 'PETG', location: 'Atelier' }),
+    spool(3, { name: 'Gris', hex: '8E9089', material: 'PLA', location: 'AMS B4' }),
+  ], {
+    ...tray(T(1, 1), { active: true, remain: 80 }),
+    ...tray(T(1, 2), { color: '#00AE42FF', type: 'PETG', name: 'Bambu PETG HF', remain: 55 }),
+    ...tray(T(1, 3), { empty: true }),
+    ...tray(T(1, 4), { cols: ['#FF0000FF', '#0000FFFF'], color: '#FF0000FF', name: 'Bambu PLA Silk Multi' }),
+    ...tray(T(2, 1), { empty: true }), ...tray(T(2, 2), { empty: true }), ...tray(T(2, 3), { empty: true }),
+    ...tray(T(2, 4), { color: '#8E9089FF' }),
+    ...tray('sensor.x1c_externalspool_external_spool', { color: '#FFFFFFFF', name: 'Generic PLA' }),
+  });
+  const slots = [1, 2, 3, 4].map((n) => T(1, n)).concat([1, 2, 3, 4].map((n) => T(2, n)), ['sensor.x1c_externalspool_external_spool']);
+  const c = card({ printer: { name: 'X1C', slots } }, h);
+  const out = norm(html(c));
+  const box = out.slice(out.indexOf('class="printer'), out.indexOf('class="section'));
+  check('two AMS and the external spool: three units', (box.match(/class="punit[ "]/g) || []).length, 3);
+  const labels = [...box.matchAll(/class="plabel">([^<·]+)/g)].map((m) => m[1].trim()).join(',');
+  check('slots labelled A1 to B4, then Ext', labels, 'A1,A2,A3,A4,B1,B2,B3,B4,Ext');
+  contains('the AMS location prefix by default', box, '>Rouge<');
+  contains('a spool in AMS B4 is drawn there', box, '>Gris<');
+  contains('the active tray from its attribute', box, 'class="pslot active"><div class="plabel">A1 · Printing<');
+  contains('a tray Spoolman does not know shows the filament name', box, '>Bambu PETG HF<');
+  contains('with the closest spool suggested', box, 'class="suggest">Vert ?<');
+  check('an empty tray shows as empty', count(box, '>Empty<'), 4);
+  contains('a multi-colour tray draws each colour', box, 'stroke="#0000FF"');
+  contains('the remain percentage goes into what the printer reports', box, 'title="Printer: Bambu PETG HF · 55%"');
+  contains('the spool feeding the printer turns', box, 'class="reel turn"');
+  check('only that one', count(box, 'reel turn'), 1);
+  c._openMenu('sensor.spoolman_spool_2');
+  contains('the menu offers AMS slots by their label', html(c), 'data-action="assign-here" data-value="5">B1<');
+  await c._assign(c._menuSpool(), 5);
+  check('assigning to B1 moves it to AMS B1', JSON.stringify(h.calls[0] && h.calls[0].data), '{"id":2,"location":"AMS B1"}');
+}
+
+{
+  const T = (n) => `sensor.p1s_ams_tray_${n}`;
+  const h = hassOf([spool(1, { name: 'R', location: 'AMS A1' })], {
+    ...tray(T(1)), ...tray(T(2), { empty: true }), ...tray(T(3), { empty: true }), ...tray(T(4), { empty: true }),
+  });
+  const out = norm(html(card({ printer: { prefix: 'p1s_ams' } }, h)));
+  contains('a Bambu prefix finds its trays', out, '>R<');
+  contains('and is named AMS by default', out, 'class="dname">AMS<');
+}
+
+{
+  const h = hassOf([], {
+    ...sensor('sensor.u_tray_1', 'Bambu PLA Basic', { color: '#FF0000FF', type: 'PLA', empty: true }),
+    ...sensor('sensor.u_tray_2', '', { color: '#00000000', type: '' }),
+  });
+  const out = html(card({ printer: { slots: ['sensor.u_tray_1', 'sensor.u_tray_2'] } }, h));
+  check('a tray flagged empty is empty even with a colour left', count(out, '>Empty<'), 2);
+  check('a fully transparent colour is no filament', out.includes('stroke="#000000"'), false);
+}
+
+// ── CANVAS layout, unplugged CANVAS ─────────────────────────────────────────
+
+{
+  const h = hassOf([spool(1, { name: 'One', location: 'CANVAS A1' }), spool(2, { name: 'Four', location: 'CANVAS A4' })],
+    canvas([{ color: '#000000', type: 'PLA' }, { color: '#FFFFFF', type: 'PLA' }, { color: '#EA140E', type: 'PLA' }, { color: '#2240AF', type: 'PLA' }], { tray: '1' }));
+  const row = norm(html(card({ printer: { prefix: P } }, h)));
+  const order = (out) => [...out.matchAll(/class="plabel">(A\d)/g)].map((m) => m[1]).join('');
+  check('in a row by default', order(row), 'A1A2A3A4');
+  check('no 2 x 2 grid by default', row.includes('punit canvas'), false);
+  const grid = norm(html(card({ printer: { prefix: P, layout: 'canvas' } }, h)));
+  check('canvas layout: A1 A4 over A2 A3', order(grid), 'A1A4A2A3');
+  contains('canvas layout: two columns', grid, 'class="punit canvas" style="--n:2"');
+  contains('canvas layout: a left spool turns the other way', grid, 'class="reel turn ccw"');
+  const off = norm(html(card({ printer: { prefix: P } }, hassOf([spool(1, { location: 'CANVAS A1' })],
+    canvas([{ color: '#000000', type: 'PLA' }, null, null, null], { canvas: 'off', tray: '0' })))));
+  contains('an unplugged CANVAS is faded', off, 'class="printer unlinked"');
+  check('and nothing turns', off.includes('reel turn'), false);
+  check('nor is marked printing', off.includes('pslot active'), false);
+}
+
 // ── Layout ───────────────────────────────────────────────────────────────────
 
 {
@@ -694,6 +781,9 @@ function editor(cfg, hass) {
   const ep = editor({}, { ...h, states: { ...h.states, ...canvas([null, null, null, null]) } }).e;
   const prefixes = ep._form.schema.find((s) => s.name === 'printer').schema[0].selector.select.options.map((o) => o.value).join(',');
   check('editor detects the Elegoo prefix', prefixes, P);
+  const eb = editor({}, { ...h, states: { ...h.states, ...sensor('sensor.x1c_ams_1_tray_1', 'Bambu PLA Basic', { color: '#FF0000FF', type: 'PLA', empty: false }) } }).e;
+  const bp = eb._form.schema.find((s) => s.name === 'printer').schema[0].selector.select.options.map((o) => o.label).join(',');
+  check('editor detects a Bambu Lab AMS', bp, 'Bambu Lab AMS · x1c_ams_1');
   check('editor offers the known locations', locs, 'Atelier,En commande');
 
   check('untouched defaults send nothing', fire({ ...data }), null);
@@ -710,10 +800,12 @@ function editor(cfg, hass) {
   check('show_filters written', grouped && grouped.show_filters, true);
   const view = fire({ ...data, spool_view: 'three_quarter' });
   check('spool_view written', view && view.spool_view, 'three_quarter');
-  const pr = fire({ ...data, printer: { prefix: ' atelier_elegoo_cc2 ', location_prefix: 'CANVAS', name: '' } });
+  const pr = fire({ ...data, printer: { prefix: ' atelier_elegoo_cc2 ', location_prefix: '', name: '', layout: 'row', slots: [] } });
   check('printer written, defaults left out', pr && JSON.stringify(pr.printer), '{"prefix":"atelier_elegoo_cc2"}');
   const nopr = fire({ ...data, printer: { name: 'CC2' } });
   check('a printer without prefix is dropped', nopr && 'printer' in nopr, false);
+  const ams = fire({ ...data, printer: { slots: ['sensor.x1c_ams_1_tray_1', 'sensor.x1c_ams_1_tray_2'], layout: 'canvas', storage_location: 'Shelf' } });
+  check('slot list, layout and storage written', ams && JSON.stringify(ams.printer), '{"storage_location":"Shelf","slots":["sensor.x1c_ams_1_tray_1","sensor.x1c_ams_1_tray_2"],"layout":"canvas"}');
   const dried = fire({ ...data, tap_action: 'spoolman', dryer: { location: ' Séchoir ', name: '', capacity: '2', temperature_entity: 'sensor.t' } });
   check('tap_action written', dried && dried.tap_action, 'spoolman');
   check('dryer written without empty fields', dried && JSON.stringify(dried.dryer), '{"location":"Séchoir","temperature_entity":"sensor.t","capacity":2}');

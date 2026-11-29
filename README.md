@@ -26,7 +26,7 @@ Your [Spoolman](https://github.com/Donkie/Spoolman) filament spools in a Lovelac
 - Header with the number of spools, the total weight and how many spools are below your low stock threshold. Spools below it show their weight in red.
 - Group by location, material, colour family or vendor, sort by name, weight left, material or colour, and filter by material with one button per material.
 - A tap opens a menu to move the spool (to the dryer or any location), correct its weight or archive it. Changes go to Spoolman through the integration's `spoolman.patch_spool` action.
-- An Elegoo CANVAS printer box: the four slots with the spool Spoolman has in each, the filament the printer reports, the slot printing, a warning when they differ, and the closest spool suggested for a slot Spoolman does not know.
+- A printer box for an Elegoo CANVAS or Bambu Lab AMS units (in a row, or 2 x 2 like the CANVAS): the slots with the spool Spoolman has in each, the filament the printer reports, the slot printing (its spool turns), a warning when they differ, and the closest spool suggested for a slot Spoolman does not know.
 - A dryer drawn as a box at the top: its spools, free slots (tap one to pick a spool to dry), temperature and humidity from your sensors, and how long each spool has been drying.
 - Visual editor for every option, English and French (follows your Home Assistant language), sections layout support.
 - Reads only Home Assistant entities, never the Spoolman API, so it works when Home Assistant is opened over HTTPS.
@@ -63,7 +63,7 @@ Copy `dist/ha-spool-shelf-card.js` to `config/www/`, then add `/local/ha-spool-s
 | `sort` | `name` | Order within a section: `name`, `remaining` (least first), `material` or `color`. |
 | `show_filters` | `false` | One button per material above the spools. |
 | `tap_action` | `menu` | What a tap does: `menu` (move, weight, archive), `spoolman` (opens `spoolman_url`) or `more-info`. |
-| `printer` | | The printer and its CANVAS, see below. |
+| `printer` | | The printer and its CANVAS or AMS, see below. |
 | `dryer` | | The dryer, see below. |
 | `show_archived` | `false` | Show archived spools. The integration must fetch them too (its own *show archived* option). |
 | `spoolman_url` | | Spoolman address, for the *Open in Spoolman* button (`<url>/spool/show/<id>`). |
@@ -99,16 +99,22 @@ entities:
   - sensor.spoolman_spool_7
 ```
 
-### Printer (Elegoo CANVAS)
+### Printer (Elegoo CANVAS, Bambu Lab AMS)
 
-Reads the entities of the [Elegoo integration](https://github.com/danielcherubini/elegoo-homeassistant) for the four CANVAS slots (`_a1_color` to `_a4_color`, `_a1_name`, `_a1_attributes`, `_active_tray_id`, `_canvas_connected`). The slots are Spoolman locations: `CANVAS A1` to `CANVAS A4`. A tap on a slot shows the spools sorted by how close they are to what the printer reports (same material first, then nearest colour) and puts the chosen one there.
+Each slot is a Spoolman location: `CANVAS A1` to `CANVAS A4` for an Elegoo CANVAS, `AMS A1` to `AMS D4` for Bambu Lab AMS units (A for the first AMS, B for the second...), `AMS Ext` for an external spool. A tap on a slot shows the spools sorted by how close they are to what the printer reports (same material first, then nearest colour) and puts the chosen one there.
+
+- **Elegoo CANVAS** ([Elegoo integration](https://github.com/danielcherubini/elegoo-homeassistant)): `prefix` is enough. The card reads `sensor.<prefix>_a1_color` to `_a4_color`, `_a1_name`, `_a1_attributes`, `_active_tray_id` and `binary_sensor.<prefix>_canvas_connected`. When the CANVAS is unplugged its slots are faded.
+- **Bambu Lab AMS** ([ha-bambulab](https://github.com/greghesp/ha-bambulab)): `prefix` for one AMS (`sensor.<prefix>_tray_1` to `_tray_4`), or `slots` for several AMS and the external spool. Colour, type, name, empty, active and remain come from the tray attributes.
 
 | Option | Description |
 |---|---|
-| `prefix` | Prefix of the Elegoo entities, for example `atelier_elegoo_centauri_carbon_2` for `sensor.atelier_elegoo_centauri_carbon_2_a1_color`. Required; the editor lists the ones it finds. |
+| `prefix` | Prefix of the slot entities. The editor lists the CANVAS and AMS it finds. |
+| `slots` | The slot entities in order, AMS after AMS, in place of `prefix`. |
 | `name` | Name shown on the printer. |
-| `location_prefix` | Spoolman location prefix of the slots. Default `CANVAS`. |
+| `layout` | `row` (default) or `canvas`: 2 x 2 like the CANVAS, A1 A4 over A2 A3. |
+| `location_prefix` | Spoolman location prefix of the slots. Default `CANVAS` for a CANVAS, `AMS` otherwise. |
 | `storage_location` | Where the spool already in a slot goes when another one takes it. Without it, it stays where it is in Spoolman. |
+| `active_entity`, `connected_entity` | Active slot (a number, 0 for the first) and unit connection, when the slot entities do not say it. |
 
 ![Choosing the spool of a slot](https://raw.githubusercontent.com/ADNPolymerase/ha-spool-shelf-card/main/docs/slot.png)
 
@@ -117,6 +123,24 @@ type: custom:ha-spool-shelf-card
 printer:
   prefix: atelier_elegoo_centauri_carbon_2
   name: Centauri Carbon 2
+  layout: canvas
+  storage_location: Shelf
+```
+
+```yaml
+type: custom:ha-spool-shelf-card
+printer:
+  name: X1 Carbon
+  slots:
+    - sensor.x1c_ams_1_tray_1
+    - sensor.x1c_ams_1_tray_2
+    - sensor.x1c_ams_1_tray_3
+    - sensor.x1c_ams_1_tray_4
+    - sensor.x1c_ams_2_tray_1
+    - sensor.x1c_ams_2_tray_2
+    - sensor.x1c_ams_2_tray_3
+    - sensor.x1c_ams_2_tray_4
+    - sensor.x1c_externalspool_external_spool
   storage_location: Shelf
 ```
 

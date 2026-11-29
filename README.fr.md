@@ -26,7 +26,7 @@ Vos bobines de filament [Spoolman](https://github.com/Donkie/Spoolman) dans une 
 - En-tête avec le nombre de bobines, le poids total et le nombre de bobines sous le seuil de stock bas. Sous ce seuil, le poids s'affiche en rouge.
 - Groupement par emplacement, matière, famille de couleur ou fabricant, tri par nom, poids restant, matière ou couleur, et filtre par matière avec un bouton par matière.
 - Un appui ouvre un menu pour déplacer la bobine (au séchoir ou vers un emplacement), corriger son poids ou l'archiver. Les modifications partent vers Spoolman par l'action `spoolman.patch_spool` de l'intégration.
-- Une boîte imprimante pour le CANVAS Elegoo : les quatre emplacements avec la bobine que Spoolman y place, le filament annoncé par l'imprimante, l'emplacement en cours, une alerte quand ils diffèrent, et la bobine la plus proche suggérée pour un emplacement que Spoolman ne connaît pas.
+- Une boîte imprimante pour un CANVAS Elegoo ou des AMS Bambu Lab (en ligne, ou en 2 x 2 comme le CANVAS) : les emplacements avec la bobine que Spoolman y place, le filament annoncé par l'imprimante, l'emplacement en cours (sa bobine tourne), une alerte quand ils diffèrent, et la bobine la plus proche suggérée pour un emplacement que Spoolman ne connaît pas.
 - Un séchoir dessiné en boîte en haut de la carte : ses bobines, ses places libres (un appui permet de choisir la bobine à sécher), température et humidité de vos capteurs, et la durée de séchage de chaque bobine.
 - Éditeur visuel pour toutes les options, anglais et français (suit la langue de Home Assistant), compatible avec la disposition en sections.
 - Ne lit que des entités Home Assistant, jamais l'API Spoolman : fonctionne quand Home Assistant est ouvert en HTTPS.
@@ -63,7 +63,7 @@ Copier `dist/ha-spool-shelf-card.js` dans `config/www/`, puis ajouter `/local/ha
 | `sort` | `name` | Ordre dans une section : `name` (nom), `remaining` (restant, le plus bas d'abord), `material` (matière) ou `color` (couleur). |
 | `show_filters` | `false` | Un bouton par matière au-dessus des bobines. |
 | `tap_action` | `menu` | Effet d'un appui : `menu` (déplacer, poids, archiver), `spoolman` (ouvre `spoolman_url`) ou `more-info` (fiche Home Assistant). |
-| `printer` | | L'imprimante et son CANVAS, voir plus bas. |
+| `printer` | | L'imprimante et son CANVAS ou ses AMS, voir plus bas. |
 | `dryer` | | Le séchoir, voir plus bas. |
 | `show_archived` | `false` | Afficher les bobines archivées. L'intégration doit aussi les récupérer (son option *afficher les archivées*). |
 | `spoolman_url` | | Adresse de Spoolman, pour le bouton *Ouvrir dans Spoolman* (`<url>/spool/show/<id>`). |
@@ -99,16 +99,22 @@ entities:
   - sensor.spoolman_spool_7
 ```
 
-### Imprimante (CANVAS Elegoo)
+### Imprimante (CANVAS Elegoo, AMS Bambu Lab)
 
-Lit les entités de l'[intégration Elegoo](https://github.com/danielcherubini/elegoo-homeassistant) pour les quatre emplacements du CANVAS (`_a1_color` à `_a4_color`, `_a1_name`, `_a1_attributes`, `_active_tray_id`, `_canvas_connected`). Les emplacements sont des emplacements Spoolman : `CANVAS A1` à `CANVAS A4`. Un appui sur un emplacement liste les bobines de la plus proche à la plus éloignée de ce qu'annonce l'imprimante (même matière d'abord, puis couleur voisine) et y range celle choisie.
+Chaque emplacement est un emplacement Spoolman : `CANVAS A1` à `CANVAS A4` pour un CANVAS Elegoo, `AMS A1` à `AMS D4` pour des AMS Bambu Lab (A pour le premier AMS, B pour le deuxième...), `AMS Ext` pour une bobine externe. Un appui sur un emplacement liste les bobines de la plus proche à la plus éloignée de ce qu'annonce l'imprimante (même matière d'abord, puis couleur voisine) et y range celle choisie.
+
+- **CANVAS Elegoo** ([intégration Elegoo](https://github.com/danielcherubini/elegoo-homeassistant)) : `prefix` suffit. La carte lit `sensor.<prefix>_a1_color` à `_a4_color`, `_a1_name`, `_a1_attributes`, `_active_tray_id` et `binary_sensor.<prefix>_canvas_connected`. Quand le CANVAS est débranché, ses emplacements sont estompés.
+- **AMS Bambu Lab** ([ha-bambulab](https://github.com/greghesp/ha-bambulab)) : `prefix` pour un AMS (`sensor.<prefix>_tray_1` à `_tray_4`), ou `slots` pour plusieurs AMS et la bobine externe. Couleur, type, nom, vide, actif et restant viennent des attributs de chaque emplacement.
 
 | Option | Description |
 |---|---|
-| `prefix` | Préfixe des entités Elegoo, par exemple `atelier_elegoo_centauri_carbon_2` pour `sensor.atelier_elegoo_centauri_carbon_2_a1_color`. Obligatoire ; l'éditeur liste ceux qu'il trouve. |
+| `prefix` | Préfixe des entités des emplacements. L'éditeur liste les CANVAS et AMS qu'il trouve. |
+| `slots` | Les entités des emplacements dans l'ordre, AMS après AMS, à la place de `prefix`. |
 | `name` | Nom affiché sur l'imprimante. |
-| `location_prefix` | Préfixe d'emplacement Spoolman des emplacements. Par défaut `CANVAS`. |
+| `layout` | `row` (par défaut, en ligne) ou `canvas` : 2 x 2 comme le CANVAS, A1 A4 au-dessus de A2 A3. |
+| `location_prefix` | Préfixe d'emplacement Spoolman des emplacements. Par défaut `CANVAS` pour un CANVAS, `AMS` sinon. |
 | `storage_location` | Où va la bobine déjà présente quand une autre prend sa place. Sans cette option, elle reste où elle est dans Spoolman. |
+| `active_entity`, `connected_entity` | Emplacement actif (un nombre, 0 pour le premier) et connexion de l'unité, quand les entités des emplacements ne le disent pas. |
 
 ![Choix de la bobine d'un emplacement](https://raw.githubusercontent.com/ADNPolymerase/ha-spool-shelf-card/main/docs/slot.fr.png)
 
@@ -117,6 +123,20 @@ type: custom:ha-spool-shelf-card
 printer:
   prefix: atelier_elegoo_centauri_carbon_2
   name: Centauri Carbon 2
+  layout: canvas
+  storage_location: Atelier
+```
+
+```yaml
+type: custom:ha-spool-shelf-card
+printer:
+  name: X1 Carbon
+  slots:
+    - sensor.x1c_ams_1_tray_1
+    - sensor.x1c_ams_1_tray_2
+    - sensor.x1c_ams_1_tray_3
+    - sensor.x1c_ams_1_tray_4
+    - sensor.x1c_externalspool_external_spool
   storage_location: Atelier
 ```
 

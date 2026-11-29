@@ -92,6 +92,7 @@ const SS_T = {
     e_dryer_since: "Spoolman extra field holding the drying start (optional)",
     printer_offline: "Printer offline",
     canvas_off: "CANVAS not connected",
+    unit_off: "Not connected",
     slot_empty: "Empty",
     printing: "Printing",
     not_in_spoolman: "Not in Spoolman",
@@ -99,10 +100,16 @@ const SS_T = {
     which_spool: (slot) => `Which spool is in ${slot}?`,
     match: "matches",
     reported: (txt) => `Printer: ${txt}`,
-    e_printer: "Printer (Elegoo CANVAS)",
-    e_printer_prefix: "Elegoo entity prefix",
+    e_printer: "Printer (Elegoo CANVAS, Bambu Lab AMS)",
+    e_printer_prefix: "Entity prefix found (CANVAS or AMS)",
+    e_printer_slots: "Or the slot entities, in order",
+    e_printer_layout: "Slot layout",
+    layout_row: "In a row (AMS)",
+    layout_canvas: "2 x 2 like the CANVAS (A1 A4 over A2 A3)",
+    e_printer_active: "Active slot sensor (optional)",
+    e_printer_connected: "Connection sensor of the unit (optional)",
     e_printer_name: "Name shown",
-    e_printer_loc: "Location prefix in Spoolman (CANVAS gives CANVAS A1 to A4)",
+    e_printer_loc: "Location prefix in Spoolman (default CANVAS or AMS: CANVAS A1, AMS B2...)",
     e_printer_storage: "Where a spool goes back when another one takes its slot (optional)",
     all: "All",
     no_material: "No material",
@@ -173,6 +180,7 @@ const SS_T = {
     e_dryer_since: "Champ extra Spoolman du début de séchage (facultatif)",
     printer_offline: "Imprimante hors ligne",
     canvas_off: "CANVAS non connecté",
+    unit_off: "Non connecté",
     slot_empty: "Vide",
     printing: "En cours",
     not_in_spoolman: "Absente de Spoolman",
@@ -180,10 +188,16 @@ const SS_T = {
     which_spool: (slot) => `Quelle bobine est en ${slot} ?`,
     match: "correspond",
     reported: (txt) => `Imprimante : ${txt}`,
-    e_printer: "Imprimante (CANVAS Elegoo)",
-    e_printer_prefix: "Préfixe des entités Elegoo",
+    e_printer: "Imprimante (CANVAS Elegoo, AMS Bambu Lab)",
+    e_printer_prefix: "Préfixe d'entités trouvé (CANVAS ou AMS)",
+    e_printer_slots: "Ou les entités des emplacements, dans l'ordre",
+    e_printer_layout: "Disposition des emplacements",
+    layout_row: "En ligne (AMS)",
+    layout_canvas: "2 x 2 comme le CANVAS (A1 A4 au-dessus de A2 A3)",
+    e_printer_active: "Capteur de l'emplacement actif (facultatif)",
+    e_printer_connected: "Capteur de connexion de l'unité (facultatif)",
     e_printer_name: "Nom affiché",
-    e_printer_loc: "Préfixe d'emplacement dans Spoolman (CANVAS donne CANVAS A1 à A4)",
+    e_printer_loc: "Préfixe d'emplacement dans Spoolman (par défaut CANVAS ou AMS : CANVAS A1, AMS B2...)",
     e_printer_storage: "Où retourne une bobine quand une autre prend sa place (facultatif)",
     all: "Toutes",
     no_material: "Matière inconnue",
@@ -409,18 +423,41 @@ function ssReading(hass, entityId, digits) {
 }
 
 /**
- * One CANVAS slot as the Elegoo integration reports it: colour, filament type
- * (the state of _a<n>_attributes), preset name and brand.
+ * One slot of a filament unit, read from its entity. Elegoo's CANVAS gives a
+ * sensor whose state is the colour, with siblings for the type (_a<n>_attributes)
+ * and the preset name (_a<n>_name). Bambu Lab's AMS gives one sensor per tray
+ * whose state is the filament name and whose attributes hold color, cols,
+ * type, empty, active and remain.
  */
-function ssReadSlot(hass, prefix, n) {
-  const st = (suffix) => hass.states[`sensor.${prefix}_${suffix}`];
-  const ok = (e) => e && ssOk(e.state);
-  const col = st(`a${n}_color`), att = st(`a${n}_attributes`), nm = st(`a${n}_name`);
-  const color = ok(col) ? ssColor(col.state) : null;
-  const type = ok(att) ? String(att.state).trim() : null;
-  const name = ok(nm) ? String(nm.state).trim() : null;
-  const brand = att && att.attributes && ssOk(att.attributes.brand) ? String(att.attributes.brand).trim() : null;
-  return { n, label: `A${n}`, color, type, name, brand, loaded: !!(color || type) };
+function ssReadSlot(hass, entityId, index) {
+  const st = hass.states[entityId];
+  const a = (st && st.attributes) || {};
+  const raw = st && ssOk(st.state) ? String(st.state).trim() : "";
+  const isHex = /^#?[0-9a-f]{6}([0-9a-f]{2})?$/i.test(raw);
+  const visible = (c) => (c && c.alpha > 0 ? c : null); // Bambu reports an empty tray as #00000000
+  let colors = Array.isArray(a.cols) && a.cols.length > 1 ? a.cols.map(ssColor).map(visible).filter(Boolean) : [];
+  if (!colors.length) {
+    const one = visible(isHex ? ssColor(raw) : ssColor(a.color ?? a.filament_color_hex ?? a.color_hex));
+    if (one) colors = [one];
+  }
+  let type = ssOk(a.type) ? String(a.type).trim() : null;
+  let name = ssOk(a.name) ? String(a.name).trim() : (!isHex && raw ? raw : null);
+  let brand = ssOk(a.brand) ? String(a.brand).trim() : null;
+  const m = /^sensor\.(.+)_a(\d+)_color$/.exec(entityId);
+  if (m) {
+    const att = hass.states[`sensor.${m[1]}_a${m[2]}_attributes`];
+    const nm = hass.states[`sensor.${m[1]}_a${m[2]}_name`];
+    if (att && ssOk(att.state)) type = String(att.state).trim();
+    if (att && att.attributes && ssOk(att.attributes.brand)) brand = String(att.attributes.brand).trim();
+    if (nm && ssOk(nm.state)) name = String(nm.state).trim();
+  }
+  const empty = a.empty === true || (!colors.length && !type);
+  const remain = ssNum(a.remain);
+  return {
+    n: index + 1, entity: entityId, colors, color: colors[0] || null, type, name, brand,
+    loaded: !empty, attrActive: !empty && (a.active === true || a.in_use === true),
+    remain: remain !== null && remain >= 0 ? remain : null, known: !!st && ssOk(st.state),
+  };
 }
 
 /** How far a spool is from what a slot reports: lower is closer. */
@@ -472,7 +509,7 @@ let ssUid = 0;
  * flange, the wound filament seen from the side, then the front flange,
  * which is the front view squeezed horizontally.
  */
-function ssSpoolSvg(sp, view) {
+function ssSpoolSvg(sp, view, opts = {}) {
   const colors = sp.colors.length ? sp.colors : [{ hex: "#9E9E9E", alpha: 1 }];
   const pct = sp.pct === null ? 100 : sp.pct;
   const rnd = (n) => Math.round(n * 100) / 100;
@@ -505,7 +542,8 @@ function ssSpoolSvg(sp, view) {
     const [x1, y1] = ssPolar(43, d);
     return `<line x1="${x0}" y1="${y0}" x2="${x1}" y2="${y1}"/>`;
   }).join("");
-  const frame = `<g class="frame"><circle r="45.5" class="rim"/>${spokes}<circle r="${SS_CORE}" class="barrel"/></g><circle r="4" class="hole"/>`;
+  // The spokes turn while the spool feeds the printer.
+  const frame = `<g class="frame spin"><circle r="45.5" class="rim"/>${spokes}<circle r="${SS_CORE}" class="barrel"/></g><circle r="4" class="hole"/>`;
   const defs = [`<radialGradient id="ss-shade" gradientUnits="userSpaceOnUse" cx="-12" cy="-14" r="58">`
     + `<stop offset="0" stop-color="#fff" stop-opacity=".22"/><stop offset=".45" stop-color="#fff" stop-opacity="0"/>`
     + `<stop offset=".75" stop-color="#000" stop-opacity=".06"/><stop offset="1" stop-color="#000" stop-opacity=".22"/>`
@@ -549,7 +587,8 @@ function ssSpoolSvg(sp, view) {
   } else {
     body = `<circle r="45" class="well"/>${face.join("")}${frame}`;
   }
-  return `<svg class="reel" viewBox="-50 -50 100 100" aria-hidden="true" focusable="false">`
+  const turn = opts.turn ? ` turn${opts.turn === "ccw" ? " ccw" : ""}` : "";
+  return `<svg class="reel${turn}" viewBox="-50 -50 100 100" aria-hidden="true" focusable="false">`
     + `<defs>${defs.join("")}</defs>${body}</svg>`;
 }
 
@@ -610,7 +649,15 @@ ha-card { padding: 14px 14px 12px; }
 .pbox { position: relative; border: 2px solid var(--primary-text-color); border-radius: 14px; padding: 30px 6px 6px; background: var(--secondary-background-color); }
 .plid { position: absolute; left: 0; right: 0; top: 0; height: 22px; border-radius: 11px 11px 0 0; background: var(--primary-text-color); display: flex; align-items: center; justify-content: space-between; padding: 0 10px; gap: 8px; }
 .printer.off .pbox { opacity: .7; border-style: dashed; }
-.pslots { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+.punits { display: flex; flex-wrap: wrap; gap: 8px; }
+.punit { flex: 1 1 280px; display: grid; grid-template-columns: repeat(var(--n, 4), minmax(0, 1fr)); gap: 4px; }
+.punit.canvas { flex: 0 0 230px; }
+.printer.fit .pbox { width: fit-content; max-width: 100%; box-sizing: border-box; }
+.printer.unlinked .pslot { opacity: .45; }
+@keyframes ss-turn { to { transform: rotate(360deg); } }
+.reel.turn .spin { animation: ss-turn 8s linear infinite; }
+.reel.turn.ccw .spin { animation-direction: reverse; }
+@media (prefers-reduced-motion: reduce) { .reel.turn .spin { animation: none; } }
 .pslot { display: flex; flex-direction: column; align-items: center; min-width: 0; border-radius: 10px; padding-top: 2px; }
 .pslot.active { box-shadow: inset 0 0 0 2px var(--primary-color); background: var(--card-background-color); }
 .plabel { font-size: .72rem; font-weight: 700; color: var(--secondary-text-color); display: flex; gap: 4px; align-items: center; }
@@ -789,7 +836,7 @@ class SpoolShelfCard extends HTMLElement {
     return sections;
   }
 
-  _tile(sp, dim, fmt, t, since) {
+  _tile(sp, dim, fmt, t, since, opts) {
     const low = !dim && sp.remaining !== null && sp.remaining < this._cfg.low_threshold;
     const meta = [sp.vendor, sp.material].filter(Boolean).join(" · ");
     const weight = sp.remaining === null ? "" : `<b>${ssEsc(fmt.grams(sp.remaining))}</b>`;
@@ -797,7 +844,7 @@ class SpoolShelfCard extends HTMLElement {
     const amount = [weight, pct].filter(Boolean).join(" · ");
     const label = [sp.vendor, sp.name, sp.material].filter(Boolean).join(" ");
     return `<div class="spool${low ? " low" : ""}" role="button" tabindex="0" data-action="open" data-value="${ssEsc(sp.entity)}" title="${ssEsc(label)}">`
-      + ssSpoolSvg(sp, this._cfg.spool_view)
+      + ssSpoolSvg(sp, this._cfg.spool_view, opts)
       + `<div class="name">${ssEsc(sp.name)}</div>`
       + (meta ? `<div class="meta">${ssEsc(meta)}</div>` : "")
       + (amount ? `<div class="amount">${amount}</div>` : "")
@@ -1038,25 +1085,56 @@ class SpoolShelfCard extends HTMLElement {
 
   // ── Printer ──
 
-  /** Spoolman locations of the CANVAS slots: "CANVAS A1" to "CANVAS A4". */
+  /**
+   * The slot entities and their Spoolman locations. A prefix stands for an
+   * Elegoo CANVAS (sensor.<prefix>_a1_color...) or a Bambu Lab AMS
+   * (sensor.<prefix>_tray_1...); slots lists them by hand, AMS after AMS.
+   */
+  _printerSetup() {
+    const p = this._cfg.printer, states = this._hass.states;
+    let ids = p.slots.slice(), kind = "list", active = p.active_entity, conn = p.connected_entity;
+    if (!ids.length) {
+      const trays = [1, 2, 3, 4].map((n) => `sensor.${p.prefix}_tray_${n}`).filter((e) => states[e]);
+      if (trays.length && !states[`sensor.${p.prefix}_a1_color`]) {
+        ids = trays;
+        kind = "bambu";
+      } else {
+        ids = [1, 2, 3, 4].map((n) => `sensor.${p.prefix}_a${n}_color`);
+        kind = "elegoo";
+        active = active || `sensor.${p.prefix}_active_tray_id`;
+        conn = conn || `binary_sensor.${p.prefix}_canvas_connected`;
+      }
+    } else if (ids.some((e) => /_a\d+_color$/.test(e))) kind = "elegoo";
+    const prefix = p.location_prefix || (kind === "elegoo" ? "CANVAS" : "AMS");
+    let unitIdx = 0, ext = 0;
+    const labels = ids.map((e) => {
+      if (/external/i.test(e)) return ++ext > 1 ? `Ext ${ext}` : "Ext";
+      const i = unitIdx++;
+      return `${"ABCDEFGH"[Math.floor(i / 4)] || "?"}${(i % 4) + 1}`;
+    });
+    return { ids, labels, locations: labels.map((l) => `${prefix} ${l}`), active, conn, kind };
+  }
+
+  /** Spoolman locations of the slots, "CANVAS A1" or "AMS B3". */
   _slotLocations() {
-    const p = this._cfg.printer;
-    return p ? [1, 2, 3, 4].map((n) => `${p.location_prefix} A${n}`) : [];
+    return this._cfg.printer ? this._printerSetup().locations : [];
   }
 
   _slotOfMenu() {
-    const m = /^@slot:(\d)$/.exec(this._menu || "");
+    const m = /^@slot:(\d+)$/.exec(this._menu || "");
     return m ? parseInt(m[1], 10) : 0;
   }
 
   _printerState() {
-    const p = this._cfg.printer, hass = this._hass;
-    const slots = [1, 2, 3, 4].map((n) => ssReadSlot(hass, p.prefix, n));
-    const conn = hass.states[`binary_sensor.${p.prefix}_canvas_connected`];
-    const tray = hass.states[`sensor.${p.prefix}_active_tray_id`];
-    const online = slots.some((s) => s.loaded) || (conn && ssOk(conn.state)) || (tray && ssOk(tray.state));
-    const active = tray && ssOk(tray.state) && /^\d+$/.test(String(tray.state)) ? parseInt(tray.state, 10) + 1 : 0;
-    return { slots, online, canvas: conn ? conn.state === "on" : null, active };
+    const hass = this._hass, setup = this._printerSetup();
+    const slots = setup.ids.map((e, i) => ({ ...ssReadSlot(hass, e, i), label: setup.labels[i] }));
+    const conn = setup.conn ? hass.states[setup.conn] : null;
+    const tray = setup.active ? hass.states[setup.active] : null;
+    const trayIdx = tray && ssOk(tray.state) && /^\d+$/.test(String(tray.state).trim()) ? parseInt(tray.state, 10) : -1;
+    for (const sl of slots) sl.active = sl.loaded && (sl.attrActive || sl.n - 1 === trayIdx);
+    const online = slots.some((x) => x.known) || (conn && ssOk(conn.state)) || (tray && ssOk(tray.state));
+    const linked = conn && ssOk(conn.state) ? !["off", "false", "disconnected"].includes(String(conn.state).toLowerCase()) : null;
+    return { slots, online, linked, kind: setup.kind };
   }
 
   /** The spool Spoolman has in a slot, if any. */
@@ -1104,23 +1182,27 @@ class SpoolShelfCard extends HTMLElement {
     const p = this._cfg.printer;
     if (!p) return "";
     const st = this._printerState();
-    const status = !st.online ? t.printer_offline : st.canvas === false ? t.canvas_off : "";
-    const cells = st.slots.map((slot) => {
+    const unlinked = st.online && st.linked === false;
+    const status = !st.online ? t.printer_offline : unlinked ? (st.kind === "elegoo" ? t.canvas_off : t.unit_off) : "";
+    const canvas = p.layout === "canvas";
+    const cell = (slot, ccw) => {
       const sp = this._spoolInSlot(slot.n, spools);
-      const active = st.active === slot.n;
-      const label = `<div class="plabel">${slot.label}${active ? ` · ${ssEsc(t.printing)}` : ""}</div>`;
-      const reported = slot.name || [slot.brand, slot.type].filter(Boolean).join(" ");
+      const active = slot.active && !unlinked;
+      const turn = active ? { turn: ccw ? "ccw" : "cw" } : {};
+      const label = `<div class="plabel">${ssEsc(slot.label)}${active ? ` · ${ssEsc(t.printing)}` : ""}</div>`;
+      const reported = (slot.name || [slot.brand, slot.type].filter(Boolean).join(" "))
+        + (slot.remain !== null ? ` · ${fmt.pct(slot.remain)}` : "");
       let inner;
       if (sp) {
         const m = slot.loaded ? ssMatch(slot, sp) : null;
-        inner = this._tile(sp, false, fmt, t).replace('data-action="open"', `data-action="slot" data-slot="${slot.n}"`).replace(`data-value="${ssEsc(sp.entity)}"`, `data-value="${slot.n}"`)
+        inner = this._tile(sp, false, fmt, t, "", turn).replace('data-action="open"', 'data-action="slot"').replace(`data-value="${ssEsc(sp.entity)}"`, `data-value="${slot.n}"`)
           + (m && !m.good ? `<div class="warn" title="${ssEsc(t.reported(reported))}">${ssEsc(t.mismatch)}</div>` : "");
       } else if (slot.loaded) {
         // Filament the printer reports but Spoolman does not place here.
-        const ghost = { colors: slot.color ? [slot.color] : [], pct: 100, direction: "coaxial" };
+        const ghost = { colors: slot.colors, pct: slot.remain === null ? 100 : slot.remain, direction: "coaxial" };
         const best = this._candidates(slot)[0];
-        inner = `<div class="spool ghost" role="button" tabindex="0" data-action="slot" data-value="${slot.n}">`
-          + ssSpoolSvg(ghost, this._cfg.spool_view)
+        inner = `<div class="spool ghost" role="button" tabindex="0" data-action="slot" data-value="${slot.n}" title="${ssEsc(t.reported(reported))}">`
+          + ssSpoolSvg(ghost, this._cfg.spool_view, turn)
           + `<div class="name">${ssEsc(slot.name || slot.type || "?")}</div>`
           + `<div class="meta">${ssEsc(t.not_in_spoolman)}</div>`
           + (best && best.m.good ? `<div class="suggest">${ssEsc(best.s.name)} ?</div>` : "")
@@ -1130,11 +1212,25 @@ class SpoolShelfCard extends HTMLElement {
           + `<svg viewBox="-50 -50 100 100" aria-hidden="true"><circle r="40"/></svg><div>${ssEsc(t.slot_empty)}</div></div>`;
       }
       return `<div class="pslot${active ? " active" : ""}">${label}${inner}</div>`;
+    };
+    // Slots come four by four, one unit (AMS, CANVAS) each; external spools apart.
+    const units = [];
+    const regular = st.slots.filter((x) => !/^Ext/.test(x.label));
+    for (let i = 0; i < regular.length; i += 4) units.push(regular.slice(i, i + 4));
+    const ext = st.slots.filter((x) => /^Ext/.test(x.label));
+    if (ext.length) units.push(ext);
+    const html = units.map((u) => {
+      // The CANVAS goes round the box: 1 and 2 down the left, 3 and 4 back up
+      // the right, the left spools unwinding the other way.
+      const grid = canvas && u.length === 4 && !/^Ext/.test(u[0].label);
+      const order = grid ? [0, 3, 1, 2] : u.map((_, i) => i);
+      return `<div class="punit${grid ? " canvas" : ""}" style="--n:${grid ? 2 : u.length}">`
+        + order.map((i) => cell(u[i], grid && (i === 0 || i === 1))).join("") + `</div>`;
     }).join("");
-    return `<div class="printer${st.online ? "" : " off"}"><div class="pbox">`
-      + `<div class="plid"><span class="dname">${ssEsc(p.name || "CANVAS")}</span>`
+    return `<div class="printer${st.online ? "" : " off"}${unlinked ? " unlinked" : ""}${canvas ? " fit" : ""}"><div class="pbox">`
+      + `<div class="plid"><span class="dname">${ssEsc(p.name || (st.kind === "elegoo" ? "CANVAS" : "AMS"))}</span>`
       + (status ? `<span class="screen">${ssEsc(status)}</span>` : "")
-      + `</div><div class="pslots">${cells}</div></div></div>`;
+      + `</div><div class="punits">${html}</div></div></div>`;
   }
 
   _dryerHtml(spools, fmt, t) {
@@ -1170,8 +1266,8 @@ class SpoolShelfCard extends HTMLElement {
     let inner;
     if (this._slotOfMenu()) {
       const n = this._slotOfMenu();
-      const slot = ssReadSlot(this._hass, c.printer.prefix, n);
-      const reported = slot.name || [slot.brand, slot.type].filter(Boolean).join(" ");
+      const slot = this._printerState().slots[n - 1] || { label: "?", loaded: false };
+      const reported = slot.loaded ? (slot.name || [slot.brand, slot.type].filter(Boolean).join(" ")) : "";
       const list = this._candidates(slot);
       inner = `<div class="shead2"><div><div class="name">${ssEsc(t.which_spool(slot.label))}</div>`
         + (reported ? `<div class="meta">${ssEsc(t.reported(reported))}</div>` : "")
@@ -1209,7 +1305,7 @@ class SpoolShelfCard extends HTMLElement {
         const slotSet = new Set(slotLocs.map(ssFold));
         const locs = this._locations().filter((l) => ssFold(l) !== ssFold(sp.location) && ssFold(l) !== ssFold(dryLoc) && !slotSet.has(ssFold(l)));
         const slotBtns = slotLocs.map((l, i) => (ssFold(l) === ssFold(sp.location) ? ""
-          : `<button class="btn slotbtn" data-action="assign-here" data-value="${i + 1}">A${i + 1}</button>`)).join("");
+          : `<button class="btn slotbtn" data-action="assign-here" data-value="${i + 1}">${ssEsc(l.replace(/^.*\s/, ""))}</button>`)).join("");
         const dryBtn = dryLoc && ssFold(dryLoc) !== ssFold(sp.location)
           ? `<button class="btn dry" data-action="move" data-value="${ssEsc(dryLoc)}">${ssEsc(c.dryer.name || dryLoc)}</button>` : "";
         inner = head
@@ -1274,13 +1370,23 @@ function ssNormConfig(c) {
 }
 
 function ssNormPrinter(p) {
-  if (!p || typeof p !== "object" || !ssOk(p.prefix)) return null;
+  if (!p || typeof p !== "object") return null;
   const str = (v) => (ssOk(v) ? String(v).trim() : "");
+  const prefix = str(p.prefix).replace(/^(sensor|binary_sensor)\./, "").replace(/_+$/, "");
+  const slots = (Array.isArray(p.slots) ? p.slots : [])
+    .map((x) => (typeof x === "string" ? x : x && x.entity))
+    .filter((x) => typeof x === "string" && x.trim())
+    .map((x) => x.trim())
+    .slice(0, 34);
+  if (!prefix && !slots.length) return null;
   return {
-    prefix: String(p.prefix).trim().replace(/^(sensor|binary_sensor)\./, "").replace(/_+$/, ""),
+    prefix, slots,
     name: str(p.name),
-    location_prefix: str(p.location_prefix) || "CANVAS",
+    layout: p.layout === "canvas" ? "canvas" : "row",
+    location_prefix: str(p.location_prefix),
     storage_location: str(p.storage_location),
+    active_entity: str(p.active_entity),
+    connected_entity: str(p.connected_entity),
   };
 }
 
@@ -1330,13 +1436,19 @@ class SpoolShelfCardEditor extends HTMLElement {
     });
   }
 
-  /** Elegoo entity prefixes: every sensor.<prefix>_a1_color with its _a1_attributes. */
+  /**
+   * Prefixes of the filament units found: an Elegoo CANVAS (sensor.<prefix>_a1_color
+   * with its _a1_attributes) or a Bambu Lab AMS (sensor.<prefix>_tray_1 with a colour).
+   */
   _printerPrefixes() {
-    const states = this._hass.states;
-    return Object.keys(states)
-      .map((e) => /^sensor\.(.+)_a1_color$/.exec(e))
-      .filter((m) => m && states[`sensor.${m[1]}_a1_attributes`])
-      .map((m) => ({ value: m[1], label: m[1] }));
+    const states = this._hass.states, out = [];
+    for (const e of Object.keys(states)) {
+      let m = /^sensor\.(.+)_a1_color$/.exec(e);
+      if (m && states[`sensor.${m[1]}_a1_attributes`]) { out.push({ value: m[1], label: `Elegoo CANVAS · ${m[1]}` }); continue; }
+      m = /^sensor\.(.+)_tray_1$/.exec(e);
+      if (m && states[e].attributes && ("color" in states[e].attributes || "empty" in states[e].attributes)) out.push({ value: m[1], label: `Bambu Lab AMS · ${m[1]}` });
+    }
+    return out;
   }
 
   _locationOptions() {
@@ -1373,8 +1485,9 @@ class SpoolShelfCardEditor extends HTMLElement {
       tap_action: c.tap_action,
       spool_view: c.spool_view,
       printer: c.printer ? {
-        prefix: c.printer.prefix, name: c.printer.name,
+        prefix: c.printer.prefix, slots: c.printer.slots, name: c.printer.name, layout: c.printer.layout,
         location_prefix: c.printer.location_prefix, storage_location: c.printer.storage_location,
+        active_entity: c.printer.active_entity, connected_entity: c.printer.connected_entity,
       } : {},
       dryer: c.dryer ? {
         location: c.dryer.location, name: c.dryer.name,
@@ -1406,9 +1519,15 @@ class SpoolShelfCardEditor extends HTMLElement {
       { name: "tap_action", label: t.e_tap, selector: { select: { mode: "dropdown", options: SS_TAPS.map((a) => ({ value: a, label: t["tap_" + a] })) } } },
       { type: "expandable", name: "printer", title: t.e_printer, schema: [
         { name: "prefix", label: t.e_printer_prefix, selector: { select: { custom_value: true, options: this._printerPrefixes() } } },
+        { name: "slots", label: t.e_printer_slots, selector: { entity: { multiple: true, filter: { domain: "sensor" } } } },
         { name: "name", label: t.e_printer_name, selector: { text: {} } },
+        { name: "layout", label: t.e_printer_layout, selector: { select: { mode: "dropdown", options: [
+          { value: "row", label: t.layout_row }, { value: "canvas", label: t.layout_canvas },
+        ] } } },
         { name: "location_prefix", label: t.e_printer_loc, selector: { text: {} } },
         { name: "storage_location", label: t.e_printer_storage, selector: { select: { custom_value: true, options: locations } } },
+        { name: "active_entity", label: t.e_printer_active, selector: { entity: { filter: { domain: "sensor" } } } },
+        { name: "connected_entity", label: t.e_printer_connected, selector: { entity: { filter: { domain: "binary_sensor" } } } },
       ] },
       { type: "expandable", name: "dryer", title: t.e_dryer, schema: [
         { name: "location", label: t.e_dryer_location, selector: { select: { custom_value: true, options: locations } } },
@@ -1455,11 +1574,13 @@ class SpoolShelfCardEditor extends HTMLElement {
     put("dryer", dry, !!dry.location);
     const pr = v.printer || {};
     const prn = {};
-    for (const k of ["prefix", "name", "storage_location"]) {
+    for (const k of ["prefix", "name", "location_prefix", "storage_location", "active_entity", "connected_entity"]) {
       if (typeof pr[k] === "string" && pr[k].trim()) prn[k] = pr[k].trim();
     }
-    if (typeof pr.location_prefix === "string" && pr.location_prefix.trim() && pr.location_prefix.trim() !== "CANVAS") prn.location_prefix = pr.location_prefix.trim();
-    put("printer", prn, !!prn.prefix);
+    const slotList = ssList(pr.slots);
+    if (slotList.length) prn.slots = slotList;
+    if (pr.layout === "canvas") prn.layout = "canvas";
+    put("printer", prn, !!(prn.prefix || prn.slots));
     const ents = ssList(v.entities);
     put("entities", ents, ents.length > 0);
     if (ssStable(next) === ssStable(this._config)) return;
