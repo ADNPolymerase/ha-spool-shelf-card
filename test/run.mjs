@@ -528,7 +528,7 @@ const settle = () => new Promise((r) => setTimeout(r, 0));
   const c = card({ dryer: { location: 'Séchoir', since_field: 'dried_at' } }, h);
   c._openMenu('sensor.spoolman_spool_2');
   await c._move(c._menuSpool(), 'Séchoir');
-  check('other extra fields are sent back unchanged', h.calls[0] && h.calls[0].data.extra.lot, 'B7');
+  check('other extra fields are not sent back (Spoolman keeps them, resending would encode them twice)', JSON.stringify(Object.keys(h.calls[0].data.extra)), '["dried_at"]');
   const empty = norm(html(card({ dryer: { location: 'Box' } }, hassOf([spool(1)]))));
   check('an empty dryer without capacity shows one free slot', count(empty, 'data-action="dryer-pick"'), 1);
   check('no screen without sensors', empty.includes('class="screen"'), false);
@@ -630,6 +630,53 @@ function canvas(slots, extra = {}) {
   c4._openMenu('sensor.spoolman_spool_1');
   await c4._assign(c4._menuSpool(), 1);
   check('the spool put back in its own slot is not moved out', JSON.stringify(h4.calls.map((x) => x.data)), '[]');
+}
+
+{
+  // previous_field notes where a spool came from and puts it back there.
+  const pf = { prefix: P, previous_field: 'previous_location' };
+  const h = hassOf([
+    spool(1, { location: 'CANVAS A1', attrs: { extra_previous_location: '"Étagère"' } }),
+    spool(2, { location: 'Tiroir' }),
+    spool(3, { location: 'CANVAS A2' }),
+    spool(4, { location: '' , drop: ['location'] }),
+  ], canvas([null, null, null, null]));
+  const c = card({ printer: pf }, h);
+  c._openMenu('sensor.spoolman_spool_2');
+  await c._assign(c._menuSpool(), 1);
+  check('the spool leaving the slot goes back where it was, note cleared',
+    JSON.stringify(h.calls[0].data), '{"id":1,"location":"Étagère","extra":{"previous_location":""}}');
+  check('the spool entering the slot notes where it comes from',
+    JSON.stringify(h.calls[1].data), '{"id":2,"location":"CANVAS A1","extra":{"previous_location":"Tiroir"}}');
+  h.calls.length = 0;
+  c._openMenu('sensor.spoolman_spool_3');
+  await c._assign(c._menuSpool(), 3);
+  check('a spool only changing slot keeps its note', JSON.stringify(h.calls[0].data), '{"id":3,"location":"CANVAS A3"}');
+  h.calls.length = 0;
+  c._openMenu('sensor.spoolman_spool_4');
+  await c._assign(c._menuSpool(), 4);
+  check('a spool without location notes an empty one', JSON.stringify(h.calls[0].data), '{"id":4,"location":"CANVAS A4","extra":{"previous_location":""}}');
+
+  const h2 = hassOf([spool(1, { location: 'CANVAS A1', attrs: { extra_previous_location: '"Étagère"' } }), spool(2, { location: 'Tiroir' })], canvas([null, null, null, null]));
+  const c2 = card({ printer: { ...pf, storage_location: 'Bac' } }, h2);
+  c2._openMenu('sensor.spoolman_spool_2');
+  await c2._assign(c2._menuSpool(), 1);
+  check('storage_location wins over the note', h2.calls[0].data.location, 'Bac');
+
+  const h3 = hassOf([spool(1, { location: 'CANVAS A1', attrs: { extra_previous_location: '""' } }), spool(5, { location: 'CANVAS A2' })], canvas([null, null, null, null]));
+  const c3 = card({ printer: pf }, h3);
+  c3._openMenu('sensor.spoolman_spool_1');
+  const m = html(c3);
+  contains('a spool in a slot with a note offers to put it back', m, 'data-action="put-back"');
+  contains('an empty note reads as no location', m, '>Back to No location<');
+  act(c3, 'put-back');
+  await settle();
+  check('putting back moves it and clears the note', JSON.stringify(h3.calls[0].data), '{"id":1,"location":"","extra":{"previous_location":""}}');
+  c3._openMenu('sensor.spoolman_spool_5');
+  check('no put back without a note', html(c3).includes('data-action="put-back"'), false);
+  const c4 = card({ printer: { prefix: P } }, h3);
+  c4._openMenu('sensor.spoolman_spool_1');
+  check('no put back without previous_field', html(c4).includes('data-action="put-back"'), false);
 }
 
 {
@@ -858,6 +905,8 @@ function editor(cfg, hass) {
   check('a printer without prefix is dropped', nopr && 'printer' in nopr, false);
   const ams = fire({ ...data, printer: { slots: ['sensor.x1c_ams_1_tray_1', 'sensor.x1c_ams_1_tray_2'], layout: 'canvas', storage_location: 'Shelf' } });
   check('slot list, layout and storage written', ams && JSON.stringify(ams.printer), '{"storage_location":"Shelf","slots":["sensor.x1c_ams_1_tray_1","sensor.x1c_ams_1_tray_2"],"layout":"canvas"}');
+  const pv = fire({ ...data, printer: { prefix: P, previous_field: ' previous_location ' } });
+  check('the previous field is written trimmed', pv && pv.printer.previous_field, 'previous_location');
   const dried = fire({ ...data, tap_action: 'spoolman', dryer: { location: ' Séchoir ', name: '', capacity: '2', temperature_entity: 'sensor.t' } });
   check('tap_action written', dried && dried.tap_action, 'spoolman');
   check('dryer written without empty fields', dried && JSON.stringify(dried.dryer), '{"location":"Séchoir","temperature_entity":"sensor.t","capacity":2}');

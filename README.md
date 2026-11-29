@@ -113,7 +113,8 @@ Each slot is a Spoolman location: `CANVAS A1` to `CANVAS A4` for an Elegoo CANVA
 | `name` | Name shown on the printer. |
 | `layout` | `row` (default) or `canvas`: 2 x 2 like the CANVAS, A1 A4 over A2 A3. |
 | `location_prefix` | Spoolman location prefix of the slots. Default `CANVAS` for a CANVAS, `AMS` otherwise. |
-| `storage_location` | Where the spool already in a slot goes when another one takes it. Without it, it stays where it is in Spoolman. |
+| `storage_location` | Where the spool already in a slot goes when another one takes it. Without it, the spool goes back to where it was before the slot (`previous_field`), or to no location. |
+| `previous_field` | A Spoolman extra field (*Settings → Extra fields → Spool*, type text) in which the card notes where a spool was before you put it in a slot. The spool's menu then offers to put it back there, and so does the blueprint below at the end of a print. |
 | `active_entity`, `connected_entity` | Active slot (a number, 0 for the first) and unit connection, when the slot entities do not say it. |
 
 ![Choosing the spool of a slot](https://raw.githubusercontent.com/ADNPolymerase/ha-spool-shelf-card/main/docs/slot.png)
@@ -143,6 +144,20 @@ printer:
     - sensor.x1c_externalspool_external_spool
   storage_location: Shelf
 ```
+
+### Deduct the filament used after a print
+
+A blueprint, in this repository, deducts the filament each slot used from the spool Spoolman has in that slot, at the end of a print, then sends you a summary. With a phone, it also asks whether to put the spools back where they were before their slot.
+
+[![Import the blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FADNPolymerase%2Fha-spool-shelf-card%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fspoolman_deduct_filament.yaml)
+
+| Printer | Grams per slot |
+|---|---|
+| Bambu Lab AMS ([ha-bambulab](https://github.com/greghesp/ha-bambulab)) | Exact: attributes of `sensor.<printer>_print_weight` (`AMS 1 Tray 2`, `External Spool`...). |
+| Elegoo CANVAS with the gcode proxy | Exact: `sensor.<printer>_a1_grams` to `_a4_grams`. |
+| Elegoo CANVAS without the proxy | Single-colour prints only: the print's total goes to the active slot. A multi-colour print is not deducted, the integration does not know how much each slot used. |
+
+A cancelled print is deducted in proportion to its progress when you give a progress sensor (`sensor.<printer>_print_progress` with ha-bambulab), otherwise not at all. The spool of a slot is the one whose Spoolman location is the slot, as in the card: `AMS A2`, `AMS Ext`, `AMS HT1`, `CANVAS A1`.
 
 ### Dryer
 

@@ -113,7 +113,8 @@ Chaque emplacement est un emplacement Spoolman : `CANVAS A1` à `CANVAS A4` pour
 | `name` | Nom affiché sur l'imprimante. |
 | `layout` | `row` (par défaut, en ligne) ou `canvas` : 2 x 2 comme le CANVAS, A1 A4 au-dessus de A2 A3. |
 | `location_prefix` | Préfixe d'emplacement Spoolman des emplacements. Par défaut `CANVAS` pour un CANVAS, `AMS` sinon. |
-| `storage_location` | Où va la bobine déjà présente quand une autre prend sa place. Sans cette option, elle reste où elle est dans Spoolman. |
+| `storage_location` | Où va la bobine déjà présente quand une autre prend sa place. Sans cette option, elle retourne là où elle était avant la case (`previous_field`), ou sans emplacement. |
+| `previous_field` | Un champ extra Spoolman (*Settings → Extra fields → Spool*, type texte) dans lequel la carte note où était une bobine avant que vous la mettiez dans une case. Le menu de la bobine propose alors de l'y remettre, comme le blueprint ci-dessous en fin d'impression. |
 | `active_entity`, `connected_entity` | Emplacement actif (un nombre, 0 pour le premier) et connexion de l'unité, quand les entités des emplacements ne le disent pas. |
 
 ![Choix de la bobine d'un emplacement](https://raw.githubusercontent.com/ADNPolymerase/ha-spool-shelf-card/main/docs/slot.fr.png)
@@ -139,6 +140,20 @@ printer:
     - sensor.x1c_externalspool_external_spool
   storage_location: Atelier
 ```
+
+### Déduire le filament utilisé après une impression
+
+Un blueprint, dans ce dépôt, déduit en fin d'impression le filament de chaque case de la bobine que Spoolman y place, puis vous envoie un résumé. Avec un téléphone, il demande aussi s'il faut remettre les bobines là où elles étaient avant leur case.
+
+[![Importer le blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FADNPolymerase%2Fha-spool-shelf-card%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fspoolman_deduct_filament.yaml)
+
+| Imprimante | Grammes par case |
+|---|---|
+| AMS Bambu Lab ([ha-bambulab](https://github.com/greghesp/ha-bambulab)) | Exacts : attributs de `sensor.<imprimante>_print_weight` (`AMS 1 Tray 2`, `External Spool`...). |
+| CANVAS Elegoo avec le proxy gcode | Exacts : `sensor.<imprimante>_a1_grams` à `_a4_grams`. |
+| CANVAS Elegoo sans le proxy | Impressions d'une seule couleur seulement : le total de l'impression va à la case active. Une impression multicolore n'est pas déduite, l'intégration ne sait pas combien chaque case a utilisé. |
+
+Une impression annulée est déduite au prorata de son avancement si vous indiquez un capteur d'avancement (`sensor.<imprimante>_print_progress` avec ha-bambulab), sinon pas du tout. La bobine d'une case est celle dont l'emplacement Spoolman est la case, comme dans la carte : `AMS A2`, `AMS Ext`, `AMS HT1`, `CANVAS A1`.
 
 ### Séchoir
 

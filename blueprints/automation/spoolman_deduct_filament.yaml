@@ -1,0 +1,350 @@
+blueprint:
+  name: Spool Shelf - deduct filament from Spoolman after a print
+  description: >-
+    At the end of a print, deducts the filament each printer slot used from the
+    Spoolman spool in that slot, then sends a summary. The spool of a slot is the
+    one whose Spoolman location is the slot (`AMS A2`, `CANVAS A1`...), the same
+    names as the Spool Shelf Card.
+
+
+    Grams per slot come from ha-bambulab (attributes of the print weight sensor),
+    from the Elegoo integration with its gcode proxy (A1 to A4 grams sensors), or,
+    for a single-colour print, from the total of the print given to the active
+    slot. A cancelled print is deducted in proportion to its progress.
+
+
+    With a phone, it can also ask whether to put the spools back where they were
+    before their slot (the Spool Shelf Card notes it in a Spoolman extra field).
+  domain: automation
+  author: ADNPolymerase
+  source_url: https://github.com/ADNPolymerase/ha-spool-shelf-card/blob/main/blueprints/automation/spoolman_deduct_filament.yaml
+  homeassistant:
+    min_version: "2024.10.0"
+  input:
+    printer:
+      name: Printer
+      icon: mdi:printer-3d
+      input:
+        status_entity:
+          name: Print status
+          description: >-
+            Sensor whose state tells the print is over. ha-bambulab:
+            `sensor.<printer>_print_status`. Elegoo: `sensor.<printer>_print_status`
+            (`statut_d_impression` in French).
+          selector:
+            entity:
+              filter:
+                domain: sensor
+        finished_states:
+          name: Finished states
+          description: States of the print status meaning the print finished.
+          default: [finish, complete]
+          selector:
+            text:
+              multiple: true
+        cancelled_states:
+          name: Cancelled states
+          description: States of the print status meaning the print was cancelled or failed.
+          default: [failed, stopped]
+          selector:
+            text:
+              multiple: true
+        location_prefix:
+          name: Location prefix
+          description: >-
+            Spoolman location prefix of the slots, as in the card: `AMS` for
+            Bambu Lab, `CANVAS` for an Elegoo CANVAS.
+          default: AMS
+          selector:
+            text:
+    usage:
+      name: Filament used
+      icon: mdi:weight-gram
+      input:
+        weight_entity:
+          name: Print weight
+          description: >-
+            ha-bambulab: `sensor.<printer>_print_weight` (grams per tray in its
+            attributes). Elegoo: `sensor.<printer>_total_filament_used`.
+          default: ""
+          selector:
+            entity:
+              filter:
+                domain: sensor
+        slot_weight_entities:
+          name: Grams per slot
+          description: >-
+            One sensor per slot, in slot order, when the integration has them.
+            Elegoo with the gcode proxy: `sensor.<printer>_a1_grams` to `_a4_grams`.
+            Used in place of the print weight.
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter:
+                domain: sensor
+        active_slot_entity:
+          name: Active slot
+          description: >-
+            Sensor with the active slot number, 0 for the first. For a
+            single-colour print without grams per slot, the whole print weight goes
+            to this slot. Elegoo: `sensor.<printer>_active_tray_id`.
+          default: ""
+          selector:
+            entity:
+              filter:
+                domain: sensor
+        progress_entity:
+          name: Progress
+          description: >-
+            Print progress in percent, to deduct part of a cancelled print.
+            ha-bambulab: `sensor.<printer>_print_progress`. Without it, a cancelled
+            print is not deducted.
+          default: ""
+          selector:
+            entity:
+              filter:
+                domain: sensor
+    put_back:
+      name: Putting spools back
+      icon: mdi:shelf
+      input:
+        previous_field:
+          name: Previous location field
+          description: >-
+            Spoolman extra field in which the Spool Shelf Card notes where a spool
+            was before its slot (the card's printer option of the same name).
+          default: ""
+          selector:
+            text:
+        return_location:
+          name: Default location
+          description: Where to put back a spool whose previous location is not known. Empty to not offer it.
+          default: ""
+          selector:
+            text:
+    notify:
+      name: Notification
+      icon: mdi:cellphone-message
+      input:
+        notify_device:
+          name: Phone
+          description: >-
+            Mobile app device that gets the summary and the question. Without it,
+            the summary is a persistent notification and nothing is asked.
+          default: ""
+          selector:
+            device:
+              filter:
+                integration: mobile_app
+        ask_timeout:
+          name: Answer within
+          description: How long the question waits for an answer.
+          default:
+            hours: 4
+          selector:
+            duration:
+        language:
+          name: Language
+          default: en
+          selector:
+            select:
+              options:
+                - label: English
+                  value: en
+                - label: Français
+                  value: fr
+
+mode: single
+max_exceeded: silent
+
+triggers:
+  - trigger: state
+    entity_id: !input status_entity
+    to: !input finished_states
+    not_from: [unavailable, unknown]
+    id: finished
+  - trigger: state
+    entity_id: !input status_entity
+    to: !input cancelled_states
+    not_from: [unavailable, unknown]
+    id: cancelled
+
+variables:
+  location_prefix: !input location_prefix
+  weight_entity: !input weight_entity
+  slot_weight_entities: !input slot_weight_entities
+  active_slot_entity: !input active_slot_entity
+  progress_entity: !input progress_entity
+  previous_field: !input previous_field
+  return_location: !input return_location
+  notify_device: !input notify_device
+  language: !input language
+  cancelled: "{{ trigger.id == 'cancelled' }}"
+  t: >-
+    {% if language == 'fr' %}
+    {{ {'title': 'Impression terminée', 'title_cancelled': 'Impression annulée',
+        'deducted': 'déduits', 'no_spool': 'aucune bobine dans Spoolman',
+        'nothing': 'Rien à déduire : pas de grammes par case pour cette impression.',
+        'no_progress': 'Impression annulée sans avancement connu : rien de déduit.',
+        'ask': 'Remettre les bobines à leur place ?', 'back': 'Remettre', 'keep': 'Laisser',
+        'no_location': 'sans emplacement', 'done': 'Bobines remises en place'} }}
+    {% else %}
+    {{ {'title': 'Print finished', 'title_cancelled': 'Print cancelled',
+        'deducted': 'deducted', 'no_spool': 'no spool in Spoolman',
+        'nothing': 'Nothing to deduct: no grams per slot for this print.',
+        'no_progress': 'Cancelled print with no known progress: nothing deducted.',
+        'ask': 'Put the spools back?', 'back': 'Put back', 'keep': 'Keep',
+        'no_location': 'no location', 'done': 'Spools put back'} }}
+    {% endif %}
+  used: >-
+    {% set L = 'ABCDEFGH' %}
+    {% set ns = namespace(out=[]) %}
+    {% if slot_weight_entities | length > 0 %}
+      {% for e in slot_weight_entities %}
+        {% set g = states(e) | float(0) %}
+        {% if g > 0 %}
+          {% set ns.out = ns.out + [{'label': L[loop.index0 // 4] ~ (loop.index0 % 4 + 1), 'grams': g}] %}
+        {% endif %}
+      {% endfor %}
+    {% elif weight_entity %}
+      {% set st = states[weight_entity] %}
+      {% for k, v in (st.attributes.items() if st is not none else []) %}
+        {% set g = v | float(0) %}
+        {% set tray = k | string | regex_findall('^AMS (\\d+) Tray (\\d+)$') %}
+        {% set ht = k | string | regex_findall('^AMS HT (\\d+)$') %}
+        {% if g > 0 and tray %}
+          {% set ns.out = ns.out + [{'label': L[(tray[0][0] | int) - 1] ~ tray[0][1], 'grams': g}] %}
+        {% elif g > 0 and ht %}
+          {% set ns.out = ns.out + [{'label': 'HT' ~ ht[0], 'grams': g}] %}
+        {% elif g > 0 and k == 'External Spool' %}
+          {% set ns.out = ns.out + [{'label': 'Ext', 'grams': g}] %}
+        {% elif g > 0 and k == 'External Spool 2' %}
+          {% set ns.out = ns.out + [{'label': 'Ext 2', 'grams': g}] %}
+        {% endif %}
+      {% endfor %}
+      {% if ns.out | length == 0 %}
+        {% set total = states(weight_entity) | float(0) %}
+        {% set colors = state_attr(weight_entity, 'color_map') %}
+        {% set single = colors is none or (colors is not string and colors | length <= 1) %}
+        {% set active = states(active_slot_entity) if active_slot_entity else '' %}
+        {% if total > 0 and single and active is match('^\\d+$') %}
+          {% set i = active | int %}
+          {% set ns.out = [{'label': L[i // 4] ~ (i % 4 + 1), 'grams': total}] %}
+        {% endif %}
+      {% endif %}
+    {% endif %}
+    {{ ns.out }}
+  factor: >-
+    {% if not cancelled %}1
+    {% elif progress_entity and states(progress_entity) | is_number %}{{ [[states(progress_entity) | float / 100, 0] | max, 1] | min }}
+    {% else %}-1{% endif %}
+  items: >-
+    {% set ns = namespace(out=[]) %}
+    {% for u in used %}
+      {% set location = location_prefix ~ ' ' ~ u.label %}
+      {% set sp = namespace(id=none, name='', back=none) %}
+      {% for s in states.sensor
+         if s.entity_id is match('sensor\\.spoolman_spool_\\d+$')
+         and (s.attributes.location | default('') | string | lower | trim) == location | lower | trim
+         and not (s.attributes.archived | default(false)) %}
+        {% if sp.id is none %}
+          {% set sp.id = s.attributes.id %}
+          {% set sp.name = s.attributes.filament_name | default('') %}
+          {% set key = 'extra_' ~ previous_field %}
+          {% if previous_field and key in s.attributes %}
+            {% set raw = s.attributes[key] %}
+            {% set sp.back = (raw | from_json(default=raw)) if raw is string else raw %}
+          {% elif return_location %}
+            {% set sp.back = return_location %}
+          {% endif %}
+        {% endif %}
+      {% endfor %}
+      {% set grams = (u.grams * factor) | round(2) if factor | float >= 0 else 0 %}
+      {% set ns.out = ns.out + [{'label': u.label, 'location': location, 'grams': grams,
+                                 'id': sp.id, 'name': sp.name,
+                                 'back': (sp.back | string | trim) if sp.back is not none else none}] %}
+    {% endfor %}
+    {{ ns.out }}
+  summary: |-
+    {%- if cancelled and factor | float < 0 -%}
+    {{ t.no_progress }}
+    {%- elif items | length == 0 -%}
+    {{ t.nothing }}
+    {%- else -%}
+    {%- for i in items -%}
+    {{ '\n' if not loop.first else '' }}{{ i.label }}{% if i.name %} {{ i.name }}{% endif %}: {{ i.grams }} g{% if i.id is none %}, {{ t.no_spool }}{% else %} {{ t.deducted }}{% endif %}
+    {%- endfor -%}
+    {%- endif %}
+  restorable: >-
+    {{ items | selectattr('id', 'ne', none) | rejectattr('back', 'none') | list
+       if not (cancelled and factor | float < 0) else [] }}
+  ask_id: "{{ 'SPOOL_SHELF_' ~ context.id }}"
+
+actions:
+  - alias: Deduct each slot from its spool
+    repeat:
+      for_each: "{{ items | selectattr('id', 'ne', none) | selectattr('grams', 'gt', 0) | list }}"
+      sequence:
+        - action: spoolman.use_spool_filament
+          continue_on_error: true
+          data:
+            id: "{{ repeat.item.id }}"
+            use_weight: "{{ repeat.item.grams }}"
+  - if:
+      - condition: template
+        value_template: "{{ not notify_device }}"
+    then:
+      - action: persistent_notification.create
+        data:
+          title: "{{ t.title_cancelled if cancelled else t.title }}"
+          message: "{{ summary }}"
+      - stop: No phone to ask
+  - variables:
+      notify_action: "notify.mobile_app_{{ device_attr(notify_device, 'name') | slugify }}"
+      question: |-
+        {%- if restorable | length %}
+
+        {{ t.ask }}
+        {%- for i in restorable %}
+        {{ i.label }} → {{ i.back if i.back else t.no_location }}
+        {%- endfor %}
+        {%- endif %}
+  - action: "{{ notify_action }}"
+    data:
+      title: "{{ t.title_cancelled if cancelled else t.title }}"
+      message: "{{ summary }}{{ question }}"
+      data:
+        tag: "{{ ask_id }}"
+        actions: >-
+          {{ [{'action': ask_id ~ '_BACK', 'title': t.back}, {'action': ask_id ~ '_KEEP', 'title': t.keep}]
+             if restorable | length else [] }}
+  - condition: template
+    value_template: "{{ restorable | length > 0 }}"
+  - wait_for_trigger:
+      - trigger: event
+        event_type: mobile_app_notification_action
+        event_data:
+          action: "{{ ask_id }}_BACK"
+      - trigger: event
+        event_type: mobile_app_notification_action
+        event_data:
+          action: "{{ ask_id }}_KEEP"
+    timeout: !input ask_timeout
+    continue_on_timeout: false
+  - condition: template
+    value_template: "{{ wait.trigger.event.data.action == ask_id ~ '_BACK' }}"
+  - alias: Put each spool back
+    repeat:
+      for_each: "{{ restorable }}"
+      sequence:
+        - action: spoolman.patch_spool
+          continue_on_error: true
+          data: >-
+            {{ {'id': repeat.item.id, 'location': repeat.item.back}
+               | combine({'extra': {previous_field: ''}} if previous_field else {}) }}
+  - action: "{{ notify_action }}"
+    data:
+      message: "{{ t.done }}"
+      data:
+        tag: "{{ ask_id }}"

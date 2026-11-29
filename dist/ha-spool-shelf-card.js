@@ -62,6 +62,7 @@ const SS_T = {
     group_vendor: "Vendor",
     e_filters: "Material filter buttons",
     move_to: "Move to",
+    put_back: (l) => `Back to ${l}`,
     other_location: "Other location",
     move: "Move",
     weight_left: "Weight left",
@@ -112,6 +113,7 @@ const SS_T = {
     e_printer_name: "Name shown",
     e_printer_loc: "Location prefix in Spoolman (default CANVAS or AMS: CANVAS A1, AMS B2...)",
     e_printer_storage: "Where a spool goes back when another one takes its slot (optional)",
+    e_printer_previous: "Spoolman extra field noting where a spool was before its slot (optional)",
     all: "All",
     no_material: "No material",
     no_vendor: "No vendor",
@@ -151,6 +153,7 @@ const SS_T = {
     group_vendor: "Fabricant",
     e_filters: "Boutons de filtre par matière",
     move_to: "Déplacer vers",
+    put_back: (l) => `Remettre : ${l}`,
     other_location: "Autre emplacement",
     move: "Déplacer",
     weight_left: "Poids restant",
@@ -201,6 +204,7 @@ const SS_T = {
     e_printer_name: "Nom affiché",
     e_printer_loc: "Préfixe d'emplacement dans Spoolman (par défaut CANVAS ou AMS : CANVAS A1, AMS B2...)",
     e_printer_storage: "Où retourne une bobine quand une autre prend sa place (facultatif)",
+    e_printer_previous: "Champ extra Spoolman qui note où était une bobine avant sa case (facultatif)",
     all: "Toutes",
     no_material: "Matière inconnue",
     no_vendor: "Fabricant inconnu",
@@ -961,6 +965,7 @@ class SpoolShelfCard extends HTMLElement {
     else if (action === "dryer-pick") this._openMenu("@dryer");
     else if (action === "close") this._closeMenu();
     else if (action === "move") this._move(this._menuSpool(), value);
+    else if (action === "put-back") this._putBack(this._menuSpool());
     else if (action === "dry") this._move(this._spools.get(value), this._cfg.dryer && this._cfg.dryer.location);
     else if (action === "slot") this._tapSlot(parseInt(value, 10));
     else if (action === "assign-here") this._assign(this._menuSpool(), parseInt(value, 10));
@@ -1070,16 +1075,39 @@ class SpoolShelfCard extends HTMLElement {
     return true;
   }
 
-  _move(sp, location) {
+  _move(sp, location, extra) {
     const loc = String(location || "").trim();
     if (!sp || !loc || ssFold(loc) === ssFold(sp.location)) return Promise.resolve(false);
     const data = { location: loc };
+    if (extra) data.extra = { ...extra };
     const dryer = this._cfg.dryer;
-    // Entering the dryer stamps its start in the extra field, keeping the others.
+    // Entering the dryer stamps its start in the extra field. Spoolman keeps the
+    // other extra keys, and the integration JSON-encodes the value.
     if (dryer && dryer.since_field && ssFold(loc) === ssFold(dryer.location)) {
-      data.extra = { ...sp.extra, [dryer.since_field]: new Date(Date.now()).toISOString() };
+      data.extra = { ...(data.extra || {}), [dryer.since_field]: new Date(Date.now()).toISOString() };
     }
     return this._patch(sp, data);
+  }
+
+  /**
+   * Where a spool was before it entered a printer slot, from the previous_field
+   * extra field: undefined when the field is not set, "" for no location.
+   */
+  _previousOf(sp) {
+    const field = this._cfg.printer && this._cfg.printer.previous_field;
+    if (!sp || !field || !(field in sp.extra)) return undefined;
+    let v = sp.extra[field];
+    if (typeof v === "string") {
+      try { v = JSON.parse(v); } catch (e) { /* plain text */ }
+    }
+    return typeof v === "string" ? v.trim() : undefined;
+  }
+
+  /** Puts a spool back where it was before its slot, and clears the note. */
+  _putBack(sp) {
+    const back = this._previousOf(sp);
+    if (back === undefined) return Promise.resolve(false);
+    return this._patch(sp, { location: back, extra: { [this._cfg.printer.previous_field]: "" } });
   }
 
   _saveWeight(sp, value) {
@@ -1228,17 +1256,24 @@ class SpoolShelfCard extends HTMLElement {
     if (!sp || !n) return false;
     const p = this._cfg.printer;
     const loc = this._slotLocations()[n - 1];
+    const field = p.previous_field;
     const prev = this._spoolsInSlot(n, this._all || []).filter((s) => s !== sp && s.entity !== sp.entity);
     for (const old of prev) {
+      const back = this._previousOf(old);
+      const data = { id: Number(old.id), location: p.storage_location || back || "" };
+      if (field && back !== undefined) data.extra = { [field]: "" };
       try {
-        await this._hass.callService("spoolman", "patch_spool", { id: Number(old.id), location: p.storage_location || "" });
+        await this._hass.callService("spoolman", "patch_spool", data);
       } catch (e) {
         this._menuError = `${SS_T[ssLang(this._hass)].failed}: ${(e && e.message) || e}`;
         if (this._menu) this._render();
         return false;
       }
     }
-    return this._move(sp, loc);
+    // Note where the spool comes from, unless it only changes slot.
+    const fromSlot = this._slotLocations().some((l) => ssFold(l) === ssFold(sp.location));
+    const extra = field && !fromSlot ? { [field]: sp.location || "" } : undefined;
+    return this._move(sp, loc, extra);
   }
 
   _printerHtml(spools, fmt, t) {
@@ -1370,9 +1405,13 @@ class SpoolShelfCard extends HTMLElement {
         const locs = this._locations().filter((l) => ssFold(l) !== ssFold(sp.location) && ssFold(l) !== ssFold(dryLoc) && !slotSet.has(ssFold(l)));
         const slotBtns = slotLocs.map((l, i) => (ssFold(l) === ssFold(sp.location) ? ""
           : `<button class="btn slotbtn" data-action="assign-here" data-value="${i + 1}">${ssEsc(l.replace(/^.*\s/, ""))}</button>`)).join("");
+        const back = slotSet.has(ssFold(sp.location)) ? this._previousOf(sp) : undefined;
+        const backBtn = back !== undefined
+          ? `<button class="btn primary" data-action="put-back">${ssEsc(t.put_back(back || t.no_location))}</button>` : "";
         const dryBtn = dryLoc && ssFold(dryLoc) !== ssFold(sp.location)
           ? `<button class="btn dry" data-action="move" data-value="${ssEsc(dryLoc)}">${ssEsc(c.dryer.name || dryLoc)}</button>` : "";
         inner = head
+          + backBtn
           + `<div><div class="lbl">${ssEsc(t.move_to)}</div><div class="locs">${slotBtns}${dryBtn}`
           + locs.map((l) => `<button class="btn" data-action="move" data-value="${ssEsc(l)}">${ssEsc(l)}</button>`).join("")
           + `</div><div class="row" style="margin-top:6px"><input class="newloc" type="text" placeholder="${ssEsc(t.other_location)}" data-action="move-input">`
@@ -1449,6 +1488,7 @@ function ssNormPrinter(p) {
     layout: p.layout === "canvas" ? "canvas" : "row",
     location_prefix: str(p.location_prefix),
     storage_location: str(p.storage_location),
+    previous_field: str(p.previous_field),
     active_entity: str(p.active_entity),
     connected_entity: str(p.connected_entity),
   };
@@ -1550,7 +1590,7 @@ class SpoolShelfCardEditor extends HTMLElement {
       spool_view: c.spool_view,
       printer: c.printer ? {
         prefix: c.printer.prefix, slots: c.printer.slots, name: c.printer.name, layout: c.printer.layout,
-        location_prefix: c.printer.location_prefix, storage_location: c.printer.storage_location,
+        location_prefix: c.printer.location_prefix, storage_location: c.printer.storage_location, previous_field: c.printer.previous_field,
         active_entity: c.printer.active_entity, connected_entity: c.printer.connected_entity,
       } : {},
       dryer: c.dryer ? {
@@ -1590,6 +1630,7 @@ class SpoolShelfCardEditor extends HTMLElement {
         ] } } },
         { name: "location_prefix", label: t.e_printer_loc, selector: { text: {} } },
         { name: "storage_location", label: t.e_printer_storage, selector: { select: { custom_value: true, options: locations } } },
+        { name: "previous_field", label: t.e_printer_previous, selector: { text: {} } },
         { name: "active_entity", label: t.e_printer_active, selector: { entity: { filter: { domain: "sensor" } } } },
         { name: "connected_entity", label: t.e_printer_connected, selector: { entity: { filter: { domain: "binary_sensor" } } } },
       ] },
@@ -1638,7 +1679,7 @@ class SpoolShelfCardEditor extends HTMLElement {
     put("dryer", dry, !!dry.location);
     const pr = v.printer || {};
     const prn = {};
-    for (const k of ["prefix", "name", "location_prefix", "storage_location", "active_entity", "connected_entity"]) {
+    for (const k of ["prefix", "name", "location_prefix", "storage_location", "previous_field", "active_entity", "connected_entity"]) {
       if (typeof pr[k] === "string" && pr[k].trim()) prn[k] = pr[k].trim();
     }
     const slotList = ssList(pr.slots);
