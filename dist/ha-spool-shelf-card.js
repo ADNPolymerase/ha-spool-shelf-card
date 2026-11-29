@@ -15,7 +15,7 @@
  * (sensor.spoolman_spool_<id>_used_weight, _location, _used_percentage...),
  * so every field falls back on its sibling when the attribute is gone.
  */
-const CARD_VERSION = "0.4.0";
+const CARD_VERSION = "0.5.0";
 const SS_TAG = "ha-spool-shelf-card";
 
 console.info(
