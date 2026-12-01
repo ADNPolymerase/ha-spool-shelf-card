@@ -680,6 +680,55 @@ function canvas(slots, extra = {}) {
 }
 
 {
+  // A spool can leave its location without going anywhere, and a slot spool can be swapped.
+  const pf = { prefix: P, previous_field: 'previous_location', storage_location: 'Atelier' };
+  const h = hassOf([
+    spool(1, { name: 'Noir', location: 'CANVAS A1', attrs: { extra_previous_location: '"Étagère"' } }),
+    spool(2, { name: 'Blanc', location: 'CANVAS A2' }),
+    spool(3, { name: 'Rouge', location: 'Tiroir' }),
+    spool(4, { name: 'Vert', location: '', drop: ['location'] }),
+  ], canvas([null, null, null, null]));
+  const c = card({ printer: pf }, h);
+  c._openMenu('sensor.spoolman_spool_3');
+  contains('a placed spool offers No location', html(c), 'data-action="clear-location">No location<');
+  check('a spool outside a slot has no swap button', html(c).includes('data-action="swap"'), false);
+  act(c, 'clear-location');
+  await settle();
+  check('No location empties the location only', JSON.stringify(h.calls[0].data), '{"id":3,"location":""}');
+  check('and closes the menu', c._menu, null);
+  h.calls.length = 0;
+  c._openMenu('sensor.spoolman_spool_4');
+  check('a spool without location has no such button', html(c).includes('data-action="clear-location"'), false);
+  c._openMenu('sensor.spoolman_spool_1');
+  act(c, 'clear-location');
+  await settle();
+  check('taking a spool out of a slot clears its note', JSON.stringify(h.calls[0].data), '{"id":1,"location":"","extra":{"previous_location":""}}');
+  h.calls.length = 0;
+  c._openMenu('sensor.spoolman_spool_2');
+  check('no note to clear when there is none', await c._clearLocation(c._menuSpool()) && JSON.stringify(h.calls[0].data), '{"id":2,"location":""}');
+  h.calls.length = 0;
+
+  c._openMenu('sensor.spoolman_spool_1');
+  contains('a slot spool offers to put another one there', html(c), 'data-action="swap" data-value="1">Put another spool in A1<');
+  act(c, 'swap', '1');
+  check('swap opens the slot picker', c._menu, '@slot:1');
+  const pick = html(c);
+  contains('which lists the spools outside the slots', pick, 'data-action="assign" data-value="sensor.spoolman_spool_3"');
+  check('not the one already there', pick.includes('data-action="assign" data-value="sensor.spoolman_spool_1"'), false);
+  act(c, 'assign', 'sensor.spoolman_spool_3');
+  await settle();
+  check('the old spool goes to storage and the new one in A1', JSON.stringify(h.calls.map((x) => x.data)),
+    '[{"id":1,"location":"Atelier","extra":{"previous_location":""}},{"id":3,"location":"CANVAS A1","extra":{"previous_location":"Tiroir"}}]');
+
+  const hf = hassOf([spool(1, { location: 'CANVAS A2' })], canvas([null, null, null, null]), 'fr');
+  const cf = card({ printer: { prefix: P } }, hf);
+  cf._openMenu('sensor.spoolman_spool_1');
+  const mf = html(cf);
+  contains('French swap label', mf, '>Mettre une autre bobine en A2<');
+  contains('French no location button', mf, 'data-action="clear-location">Sans emplacement<');
+}
+
+{
   // Two spools in Spoolman for the same slot: the one the printer reports wins.
   const h = hassOf([
     spool(5, { name: 'CR-PETG Blanc', material: 'PETG', hex: 'FFFFFF', location: 'CANVAS A1' }),

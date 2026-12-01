@@ -15,7 +15,7 @@
  * (sensor.spoolman_spool_<id>_used_weight, _location, _used_percentage...),
  * so every field falls back on its sibling when the attribute is gone.
  */
-const CARD_VERSION = "0.6.0";
+const CARD_VERSION = "0.6.1";
 const SS_TAG = "ha-spool-shelf-card";
 
 console.info(
@@ -63,6 +63,7 @@ const SS_T = {
     e_filters: "Material filter buttons",
     move_to: "Move to",
     put_back: (l) => `Back to ${l}`,
+    swap_spool: (slot) => `Put another spool in ${slot}`,
     other_location: "Other location",
     move: "Move",
     weight_left: "Weight left",
@@ -154,6 +155,7 @@ const SS_T = {
     e_filters: "Boutons de filtre par matière",
     move_to: "Déplacer vers",
     put_back: (l) => `Remettre : ${l}`,
+    swap_spool: (slot) => `Mettre une autre bobine en ${slot}`,
     other_location: "Autre emplacement",
     move: "Déplacer",
     weight_left: "Poids restant",
@@ -966,6 +968,8 @@ class SpoolShelfCard extends HTMLElement {
     else if (action === "close") this._closeMenu();
     else if (action === "move") this._move(this._menuSpool(), value);
     else if (action === "put-back") this._putBack(this._menuSpool());
+    else if (action === "clear-location") this._clearLocation(this._menuSpool());
+    else if (action === "swap") this._openMenu(`@slot:${parseInt(value, 10)}`);
     else if (action === "dry") this._move(this._spools.get(value), this._cfg.dryer && this._cfg.dryer.location);
     else if (action === "slot") this._tapSlot(parseInt(value, 10));
     else if (action === "assign-here") this._assign(this._menuSpool(), parseInt(value, 10));
@@ -1108,6 +1112,15 @@ class SpoolShelfCard extends HTMLElement {
     const back = this._previousOf(sp);
     if (back === undefined) return Promise.resolve(false);
     return this._patch(sp, { location: back, extra: { [this._cfg.printer.previous_field]: "" } });
+  }
+
+  /** Takes a spool out of its location, and clears the slot note. */
+  _clearLocation(sp) {
+    if (!sp || !String(sp.location || "").trim()) return Promise.resolve(false);
+    const data = { location: "" };
+    const field = this._cfg.printer && this._cfg.printer.previous_field;
+    if (field && this._previousOf(sp) !== undefined) data.extra = { [field]: "" };
+    return this._patch(sp, data);
   }
 
   _saveWeight(sp, value) {
@@ -1406,14 +1419,21 @@ class SpoolShelfCard extends HTMLElement {
         const slotBtns = slotLocs.map((l, i) => (ssFold(l) === ssFold(sp.location) ? ""
           : `<button class="btn slotbtn" data-action="assign-here" data-value="${i + 1}">${ssEsc(l.replace(/^.*\s/, ""))}</button>`)).join("");
         const back = slotSet.has(ssFold(sp.location)) ? this._previousOf(sp) : undefined;
+        const inSlot = slotLocs.findIndex((l) => ssFold(l) === ssFold(sp.location)) + 1;
+        const swapBtn = inSlot
+          ? `<button class="btn" data-action="swap" data-value="${inSlot}">${ssEsc(t.swap_spool(this._printerState().slots[inSlot - 1].label))}</button>` : "";
+        const clearBtn = String(sp.location || "").trim()
+          ? `<button class="btn" data-action="clear-location">${ssEsc(t.no_location)}</button>` : "";
         const backBtn = back !== undefined
           ? `<button class="btn primary" data-action="put-back">${ssEsc(t.put_back(back || t.no_location))}</button>` : "";
         const dryBtn = dryLoc && ssFold(dryLoc) !== ssFold(sp.location)
           ? `<button class="btn dry" data-action="move" data-value="${ssEsc(dryLoc)}">${ssEsc(c.dryer.name || dryLoc)}</button>` : "";
         inner = head
           + backBtn
+          + swapBtn
           + `<div><div class="lbl">${ssEsc(t.move_to)}</div><div class="locs">${slotBtns}${dryBtn}`
           + locs.map((l) => `<button class="btn" data-action="move" data-value="${ssEsc(l)}">${ssEsc(l)}</button>`).join("")
+          + clearBtn
           + `</div><div class="row" style="margin-top:6px"><input class="newloc" type="text" placeholder="${ssEsc(t.other_location)}" data-action="move-input">`
           + `<button class="btn" data-action="move-input">${ssEsc(t.move)}</button></div></div>`
           + `<div><div class="lbl">${ssEsc(t.weight_left)} (g)</div><div class="row">`

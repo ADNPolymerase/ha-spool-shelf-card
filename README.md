@@ -25,7 +25,7 @@ Your [Spoolman](https://github.com/Donkie/Spoolman) filament spools in a Lovelac
 - Each spool: filament colour (multi-colour filaments in sectors or bands), name, vendor and material, weight left and percentage. Light and very dark colours get an outline so they stay visible in both themes.
 - Header with the number of spools, the total weight and how many spools are below your low stock threshold. Spools below it show their weight in red.
 - Group by location, material, colour family or vendor, sort by name, weight left, material or colour, and filter by material with one button per material.
-- A tap opens a menu to move the spool (to the dryer or any location), correct its weight or archive it. Changes go to Spoolman through the integration's `spoolman.patch_spool` action.
+- A tap opens a menu to move the spool (to the dryer, any location or no location), correct its weight or archive it. Changes go to Spoolman through the integration's `spoolman.patch_spool` action.
 - A printer box for an Elegoo CANVAS or Bambu Lab AMS units (in a row, or 2 x 2 like the CANVAS): the slots with the spool Spoolman has in each, the filament the printer reports, the slot printing (its spool turns), a warning when they differ, and, for a slot Spoolman has no spool in, the closest spool, also marked with the slot in the list (a tap on the mark assigns it).
 - A dryer drawn as a box at the top: its spools, free slots (tap one to pick a spool to dry), temperature and humidity from your sensors, and how long each spool has been drying.
 - Visual editor for every option, English and French (follows your Home Assistant language), sections layout support.
@@ -101,7 +101,7 @@ entities:
 
 ### Printer (Elegoo CANVAS, Bambu Lab AMS)
 
-Each slot is a Spoolman location: `CANVAS A1` to `CANVAS A4` for an Elegoo CANVAS, `AMS A1` to `AMS D4` for Bambu Lab AMS units (A for the first AMS, B for the second...), `AMS Ext` for an external spool. A tap on a slot shows the spools sorted by how close they are to what the printer reports (same material first, then nearest colour) and puts the chosen one there.
+Each slot is a Spoolman location: `CANVAS A1` to `CANVAS A4` for an Elegoo CANVAS, `AMS A1` to `AMS D4` for Bambu Lab AMS units (A for the first AMS, B for the second...), `AMS Ext` for an external spool. A tap on a slot shows the spools sorted by how close they are to what the printer reports (same material first, then nearest colour) and puts the chosen one there. The menu of a spool in a slot also offers to put another spool there.
 
 - **Elegoo CANVAS** ([Elegoo integration](https://github.com/danielcherubini/elegoo-homeassistant)): `prefix` is enough. The card reads `sensor.<prefix>_a1_color` to `_a4_color`, `_a1_name`, `_a1_attributes`, `_active_tray_id` and `binary_sensor.<prefix>_canvas_connected`. When the CANVAS is unplugged its slots are faded.
 - **Bambu Lab AMS** ([ha-bambulab](https://github.com/greghesp/ha-bambulab)): `prefix` for one AMS (`sensor.<prefix>_tray_1` to `_tray_4`), or `slots` for several AMS and the external spool. Colour, type, name, empty, active and remain come from the tray attributes.
