@@ -279,7 +279,8 @@ variables:
   restorable: >-
     {{ items | selectattr('id', 'ne', none) | rejectattr('back', 'none') | list
        if not (cancelled and factor | float < 0) else [] }}
-  ask_id: "{{ 'SPOOL_SHELF_' ~ context.id }}"
+  # context is not defined in the automation variables, a timestamp is unique enough.
+  ask_id: "{{ 'SPOOL_SHELF_' ~ (as_timestamp(now()) * 1000) | int }}"
 
 actions:
   - alias: Deduct each slot from its spool
